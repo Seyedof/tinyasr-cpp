@@ -12,7 +12,7 @@ int main(int argc,char** argv) {
     try {
         auto models=TinyASR::Models::Load(argv[1],argv[2]);
         auto file=models.StartFile(argv[3],argc>=6?static_cast<std::uint32_t>(std::stoul(argv[5])):0);
-        if(argc==7){file.SetContext(argv[6],"","");}
+        if(argc==7){file.SetContext(TinyASR::Context{argv[6],"","",0});}
         std::ifstream input(argv[4],std::ios::binary);
         if(!input) { throw std::runtime_error("Cannot open audio"); }
         std::array<float,16000> buffer{};
