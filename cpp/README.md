@@ -2,7 +2,7 @@
 
 This fork deliberately preserves upstream `dkaraush/tinyasr` and Apache-2.0 licensing, pinned for this migration to `82df8aaa266baacd80f54f80459028dd24e55b31` (TinyASR API v10).
 
-**Status: partial native port.** The pure C++ library currently implements the model container, audio filterbank, ONNX weight extraction and Silero VAD. It does **not** yet implement the full recognizer, language ID, paragraph formatting or streaming transcription in C++. Do not substitute it for the full Rust engine in a production application.
+**Status: partial native port.** The pure C++ library currently implements the model container, audio filterbank, ONNX weight extraction, Silero VAD and scalar float/int4/int8 linear kernels. It does **not** yet implement the full recognizer, language ID, paragraph formatting or streaming transcription in C++. Do not substitute it for the full Rust engine in a production application.
 
 The optional C++ reference adapter and CLI link the Rust upstream library only to make API/lifetime integration and golden-output tests practical. It is NOT the requested pure C++ engine and is OFF by default.
 
@@ -65,8 +65,8 @@ tinyasr_oracle_tests fa.tzf silero_vad.onnx fa sample.f32
 tinyasr_oracle_cli fa.tzf silero_vad.onnx fa sample.f32
 ```
 
-Executables are within the CMake build directory (under `Release` for multi-config generators). The independent TZF test compares every tensor's name, shape, three representative dequantized values, all model settings and all vocabulary pieces, and checks truncation rejection. The reference adapter test compares file and streaming JSON byte for byte with the original C ABI, not with a completed C++ recognition engine.
+Executables are within the CMake build directory (under `Release` for multi-config generators). The independent TZF test compares every tensor's name, shape, three representative dequantized values, all model settings and all vocabulary pieces, and checks truncation rejection. For the integer kernel test, copy `cpp/tests/kernel_oracle.rs` to `examples/cpp_kernel_oracle.rs`, run `cargo run --release --example cpp_kernel_oracle -- kernel-ref.f32` with `TINYASR_INT8=scalar`, then `tinyasr_kernel_tests kernel-ref.f32`. The reference adapter test compares file and streaming JSON byte for byte with the original C ABI, not with a completed C++ recognition engine.
 
 ## Licensing
 
-New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-سلام.ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.
+New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-Ø³Ù„Ø§Ù….ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.

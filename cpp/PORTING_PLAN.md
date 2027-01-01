@@ -7,8 +7,8 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Filterbank (Kaldi log-mel, reflect padding, FFT) | src/fbank.rs | Native C++ implemented and compared to actual Rust output |
 | ONNX protobuf Tensor initializers/subgraphs | src/onnx.rs | Native C++ implemented; exercised with real Silero model and malformed input |
 | Silero VAD v5/v6 state, STFT, convolution, LSTM | src/vad.rs | Native scalar C++ implemented; tested v6 model as described below; v5 not separately tested |
-| TZF1–TZF7 container reader and integer codes/FP16 storage | src/model.rs: weight section | Native C++ implemented; real Persian TZF7 + corruption tests; older models not separately exercised |
-| CPU kernels, int4/int8 GEMM and SIMD | src/kernels.rs | Pending; VAD has its own scalar float GEMM as interim |
+| TZF1â€“TZF7 container reader and integer codes/FP16 storage | src/model.rs: weight section | Native C++ implemented; real Persian TZF7 + corruption tests; older models not separately exercised |
+| CPU kernels, int4/int8 GEMM and SIMD | src/kernels.rs | Native scalar linear/GEMM including int8 and split int16 activation precision; int4/int8 scalar parity verified; SIMD, attention and remaining primitives pending |
 | Weight binding and Zipformer2 transducer/beam search | src/model.rs | Pending |
 | Zapformer transducer | src/zapformer.rs | Pending |
 | Context phrase bias | src/context.rs | Pending |
@@ -34,6 +34,7 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 - Synthetic 2s audio (32,000 float samples): Fbank 16,000 values, max absolute error 0; stateful Silero VAD 62 chunks, max absolute error 0.00000629947 against upstream.
 - Real licensed Persian clip, 37,151 samples: Fbank 18,560 values, max absolute error 0; stateful Silero VAD 72 chunks, max absolute error 0.0000284314 against upstream.
 - Real Persian model: 570 tensor metadata and representative values, all 1,056 vocabulary pieces, 43 integer settings, 3 text settings. Native disk reader, memory reader and independent format oracle digest all match `c4df92d9ea5b9b80`.
-- Optional upstream-backed adapter produced the same file and streaming JSON as direct C API with Persian speech. Output: `سلام.` with timestamps 0.68–0.88s. This demonstrates the adapter, NOT pure C++ transcription.
+- Portable int4/int8 GEMM on deterministic mixed 13x48 matrices and 5 activation rows matches actual upstream scalar kernel exactly: 130 outputs, max absolute error 0. Split int16 activation mode improves approximation to float on the test fixture; exact upstream wide parity and SIMD still pending.
+- Optional upstream-backed adapter produced the same file and streaming JSON as direct C API with Persian speech. Output: `Ø³Ù„Ø§Ù….` with timestamps 0.68â€“0.88s. This demonstrates the adapter, NOT pure C++ transcription.
 
 The parity fixture audio and large model files are kept outside Git. The native build itself requires only a C++20 compiler. CI configuration is manual dispatch; repository Actions disabled while GitHub quota is constrained.
