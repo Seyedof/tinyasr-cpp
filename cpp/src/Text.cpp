@@ -75,6 +75,14 @@ void SplitKhmer(const TimedPiece& w,std::vector<TimedPiece>& out){
     for(std::size_t k=0;k<cl.size();++k){if(keep[k]){out.push_back(ClusterWord(w,ch,cl[k],k>0||w.join));}}
 }
 }
+bool IsAlphabetic(char32_t c){return AlphaChar(c);}
+bool IsAlphanumeric(char32_t c){return AlphaNum(c);}
+bool IsNumeric(char32_t c){return Contains(Numeric,c);}
+bool IsWhitespace(char32_t c){return Contains(Whitespace,c);}
+bool IsUppercase(char32_t c){return Contains(IsUpper,c);}
+bool IsLowercase(char32_t c){return Contains(IsLower,c);}
+std::string Uppercase(char32_t c){std::string out;for(auto v:Map(Upper,c)){out+=Utf8(v);}return out;}
+std::string Lowercase(char32_t c){std::string out;for(auto v:Map(Lower,c)){out+=Utf8(v);}return out;}
 std::string Utf8(char32_t c){
     if(c>0x10ffff||In(c,0xd800,0xdfff)){throw std::invalid_argument("Invalid Unicode scalar");}
     std::string s;if(c<0x80){s.push_back(static_cast<char>(c));}

@@ -2,7 +2,7 @@
 
 This fork deliberately preserves upstream `dkaraush/tinyasr` and Apache-2.0 licensing, pinned for this migration to `82df8aaa266baacd80f54f80459028dd24e55b31` (TinyASR API v10).
 
-**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It does **not** yet implement the complete file/session behavior, beam search, language ID, end-of-turn probability head or paragraph formatting. Do not substitute it for the full Rust engine in a production application.
+**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It includes native file transcription, live sessions, end-of-turn head, beam search and context bias. Live session timestamps still differ on an observed fixture; language ID, paragraph formatting, native upstream C ABI and SIMD optimization are pending. Do not substitute it for the full Rust engine in a production application.
 
 The optional C++ reference adapter and CLI link the Rust upstream library only to make API/lifetime integration and golden-output tests practical. It is NOT the requested pure C++ engine and is OFF by default.
 

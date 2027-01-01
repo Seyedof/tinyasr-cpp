@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Native timed words and Unicode formatting from upstream src/text.rs.
 #pragma once
-#include "tinyasr/ZapRecognizer.h"
+#include "tinyasr/Token.h"
 #include <functional>
 #include <optional>
 #include <span>
@@ -45,5 +45,13 @@ std::vector<TimedPiece> BalanceQuotes(std::vector<TimedPiece> words);
 bool OpenEnd(const std::string& word,const Rules& rules);
 std::string Close(const std::string& word,bool completed,const Rules& rules);
 std::string Utf8(char32_t c);
+bool IsAlphabetic(char32_t c);
+bool IsAlphanumeric(char32_t c);
+bool IsNumeric(char32_t c);
+bool IsWhitespace(char32_t c);
+bool IsUppercase(char32_t c);
+bool IsLowercase(char32_t c);
+std::string Uppercase(char32_t c);
+std::string Lowercase(char32_t c);
 std::vector<std::pair<std::size_t,char32_t>> Codepoints(const std::string& text);
 }

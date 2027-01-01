@@ -32,6 +32,10 @@ fn main(){
     writeln!(out,"// Generated from Rust Unicode {:?}; see cpp/UNICODE_LICENSE.txt.",char::UNICODE_VERSION).unwrap();
     ranges(&mut out,"Alpha",|c|c.is_alphabetic());
     ranges(&mut out,"Alnum",|c|c.is_alphanumeric());
+    ranges(&mut out,"Numeric",|c|c.is_numeric());
+    ranges(&mut out,"Whitespace",|c|c.is_whitespace());
+    ranges(&mut out,"IsUpper",|c|c.is_uppercase());
+    ranges(&mut out,"IsLower",|c|c.is_lowercase());
     // Rust str::to_lowercase uses Unicode's context-sensitive final sigma; derive precisely
     // how its own implementation treats each character in the two test contexts.
     ranges(&mut out,"CaseIgnorable",|c| {

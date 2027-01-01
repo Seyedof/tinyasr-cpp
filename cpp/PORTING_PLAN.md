@@ -9,16 +9,16 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Silero VAD v5/v6 state, STFT, convolution, LSTM | src/vad.rs | Native scalar C++ implemented; tested v6 model as described below; v5 not separately tested |
 | TZF1Ã¢â‚¬â€œTZF7 container reader and integer codes/FP16 storage | src/model.rs: weight section | Native C++ implemented; real Persian TZF7 + corruption tests; older models not separately exercised |
 | CPU kernels, int4/int8 GEMM and SIMD | src/kernels.rs | Native scalar linear/GEMM including int8 and split int16 activation precision; int4/int8 scalar parity verified; SIMD, attention and remaining primitives pending |
-| Greedy Zapformer decoder and TDT/RNN-T joiner | src/model.rs | Native greedy Zapformer and Zipformer2, selected-language vocabulary filtering, TDT/RNN-T and optional LSTM. Real Persian and tr-az models tested. EOU probability head, beam/context and integrated segmentation pending |
+| Greedy Zapformer decoder and TDT/RNN-T joiner | src/model.rs | Native greedy Zapformer and Zipformer2, selected-language vocabulary filtering, TDT/RNN-T and optional LSTM. Real Persian and tr-az models tested. EOU probability head, beam/context and integrated segmentation implemented; file parity measured, live timing mismatch outstanding |
 | Zapformer encoder | src/zapformer.rs | Native scalar encoder, exact Persian full-context and causal attention outputs on fixture |
 | Zipformer2 encoder | src/model.rs: encoder | Native scalar full and cached-streaming encoder; tested Turkish/Azerbaijani model |
-| Context phrase bias | src/context.rs | Pending |
+| Context phrase bias | src/context.rs | Native BPE graph and bias/refund implemented, unit tests pass; end-to-end biased speech comparison pending |
 | Unicode word extraction, timed units, text normalization | src/text.rs | Native Unicode 18 C++ tables; timed words, Chinese/Khmer units, capitalization, quotes, spans and text rules; smoke tested, extensive language parity corpus pending |
-| Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Bounded raw streaming tokens for both architectures tested against upstream; native incremental 40ms VAD flags and pause compression implemented. High-level event/file orchestration still pending |
+| Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Bounded raw streaming tokens for both architectures tested against upstream; native incremental 40ms VAD flags and pause compression implemented. Native high-level file and session orchestration implemented. One live timestamp mismatch observed (80 ms); event-level parity remains open |
 | Paragraph model and punctuation | src/tinypar.rs | Pending |
 | Language ID and VAD-based language selection | src/lid | Pending |
 | Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Pending |
-| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; full upstream ABI and high-level events/LID pending; optional reference adapter exists |
+| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, full upstream ABI and LID pending; optional reference adapter exists |
 | Android/iOS/Windows/Linux/macOS cross-target verification, WASM | Upstream web and integration docs | Pending; Windows x64 tested only |
 
 ## Acceptance gates
@@ -44,3 +44,9 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 - Optional upstream-backed adapter produced the same file and streaming JSON as direct C API with Persian speech. Output: `Ã˜Â³Ã™â€žÃ˜Â§Ã™â€¦.` with timestamps 0.68Ã¢â‚¬â€œ0.88s. This demonstrates the adapter, NOT pure C++ transcription.
 
 The parity fixture audio and large model files are kept outside Git. The native build itself requires only a C++20 compiler. CI configuration is manual dispatch; repository Actions disabled while GitHub quota is constrained.
+
+## High-level checkpoint
+
+- C++ file transcription: Persian single-utterance beam 1 / beam 4 and two-utterance beam 4, plus Azerbaijani beam 4, matched upstream timed words on the available fixtures.
+- Native live session comparison on the Persian clip reproduced the commit text but observed an 80ms timestamp mismatch (native 0.68–0.88s, Rust 0.76–0.96s). Full event-level parity is not yet established.
+- C++ context graph unit tests added.
