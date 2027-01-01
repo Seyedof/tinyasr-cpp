@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Native TinyLID v1 port of src/lid/mod.rs.
 #include "tinyasr/TinyLid.h"
+#include "tinyasr/Parallel.h"
 #include "tinyasr/Kernels.h"
 #include "tinyasr/Vad.h"
 #include <algorithm>
@@ -73,7 +74,7 @@ std::string Rename(std::string s){return s=="ckb"?"ku-Sorani":s=="kmr"?"ku-Kurma
 struct TinyLid::Impl{
     std::size_t mels,d,heads;std::vector<std::string> langs;std::vector<std::vector<std::size_t>> sisters;
     Linear mel,conv1,conv2;std::vector<Layer> layers;Norm ln;F pool,bias;Norm norm;Linear head;F pos;
-    std::array<float,FFT> hann;std::array<std::pair<float,float>,FFT> tw400;std::array<std::pair<float,float>,8> tw16;std::array<std::pair<float,float>,25> tw25;std::optional<Vad> vad;
+    std::array<float,FFT> hann;std::array<std::pair<float,float>,FFT> tw400;std::array<std::pair<float,float>,8> tw16;std::array<std::pair<float,float>,25> tw25;std::optional<Vad> vad;std::shared_ptr<Executor> executor;
     Impl(std::size_t nm,std::size_t dim,std::size_t h,std::vector<std::string> l,std::vector<std::vector<std::size_t>> s,Linear mf,Linear c1,Linear c2,std::vector<Layer> layers_,Norm ln_,F p,F b,Norm no,Linear he):
         mels(nm),d(dim),heads(h),langs(std::move(l)),sisters(std::move(s)),mel(std::move(mf)),conv1(std::move(c1)),conv2(std::move(c2)),layers(std::move(layers_)),ln(std::move(ln_)),pool(std::move(p)),bias(std::move(b)),norm(std::move(no)),head(std::move(he)),pos(1500*d){
         const auto half=d/2;const double inc=std::log(10000.0)/static_cast<double>(half-1);
@@ -143,7 +144,7 @@ TinyLid TinyLid::Parse(std::span<const std::uint8_t> b){
     return TinyLid(std::make_shared<Impl>(m,d,heads,std::move(langs),std::move(sisters),std::move(mel),std::move(c1),std::move(c2),std::move(ll),std::move(ln),std::move(po),std::move(bi),std::move(no),std::move(he)));
 }
 const std::vector<std::string>& TinyLid::Languages()const{return m_impl->langs;}
-F TinyLid::Predict(std::span<const float> audio,LidMode mode)const{auto n=std::min(MAX,audio.size()),padded=mode==LidMode::Exact?MAX:std::max<std::size_t>(1,(n+319)/320)*320;F x(padded);std::copy_n(audio.begin(),n,x.begin());return m_impl->Classify(m_impl->LogMel(x),padded/HOP,std::clamp<std::size_t>(n/320,1,padded/320));}
+F TinyLid::Predict(std::span<const float> audio,LidMode mode,bool parallel)const{ParallelScope scope(parallel?m_impl->executor:nullptr);auto n=std::min(MAX,audio.size()),padded=mode==LidMode::Exact?MAX:std::max<std::size_t>(1,(n+319)/320)*320;F x(padded);std::copy_n(audio.begin(),n,x.begin());return m_impl->Classify(m_impl->LogMel(x),padded/HOP,std::clamp<std::size_t>(n/320,1,padded/320));}
 F TinyLid::Restrict(std::span<const float> p,std::span<const std::string> allowed)const{
     auto n=std::min(p.size(),Languages().size());std::vector<bool> ok(n);std::optional<std::size_t> other;for(std::size_t i=0;i<n;++i){ok[i]=std::any_of(allowed.begin(),allowed.end(),[&](auto& a){return Allows(a,Languages()[i]);});if(Languages()[i]=="other"){other=i;}}
     if(std::none_of(ok.begin(),ok.end(),[](bool b){return b;})){return F(p.begin(),p.end());}
@@ -152,6 +153,7 @@ F TinyLid::Restrict(std::span<const float> p,std::span<const std::string> allowe
 }
 std::size_t TinyLid::MelBins()const noexcept{return m_impl->mels;}
 F TinyLid::LogMel30s(std::span<const float> a)const{F x(MAX);std::copy_n(a.begin(),std::min(a.size(),MAX),x.begin());auto mel=m_impl->LogMel(x);F out(mel.size());for(std::size_t i=0;i<MAX/HOP;++i){for(std::size_t j=0;j<m_impl->mels;++j){out[j*(MAX/HOP)+i]=mel[i*m_impl->mels+j];}}return out;}
+void TinyLid::SetExecutor(std::shared_ptr<Executor> exec){m_impl->executor=std::move(exec);}
 void TinyLid::SetVad(std::span<const std::uint8_t> bytes){m_impl->vad=Vad::FromOnnx(bytes);}
 std::optional<std::vector<std::pair<std::size_t,std::size_t>>> TinyLid::SpeechRanges(std::span<const float> a)const{
     if(!m_impl->vad){return{};}std::vector<std::pair<std::size_t,std::size_t>> ranges,out;VadState st;std::optional<std::size_t> start,quiet;std::size_t end=0;
@@ -174,5 +176,5 @@ F TinyLid::Resample(std::span<const float> a,unsigned from,unsigned to){
     F out(a.size()*up/down);for(std::size_t i=0;i<out.size();++i){const auto pos=i*down,phase=(pos%up)*phases/up;const auto start=static_cast<std::int64_t>(pos/up)-static_cast<std::int64_t>(half)+1;auto row=std::span<const float>(table).subspan(phase*taps,taps);
         if(start>=0&&static_cast<std::size_t>(start)+taps<=a.size()){out[i]=Dot(a.subspan(static_cast<std::size_t>(start),taps),row);}else{float acc=0,norm=0;for(std::size_t j=0;j<taps;++j){auto at=start+static_cast<std::int64_t>(j);if(at>=0&&static_cast<std::size_t>(at)<a.size()){acc+=row[j]*a[static_cast<std::size_t>(at)];norm+=row[j];}}out[i]=std::abs(norm)>1e-9F?acc/norm:0;}}return out;
 }
-F TinyLid::PredictResampled(std::span<const float> audio,unsigned rate,LidMode mode)const{if(rate==16000){return Predict(audio,mode);}if(rate<1000||rate>768000){return{};}return Predict(Resample(audio.first(std::min<std::size_t>(audio.size(),30ULL*rate+1024)),rate,16000),mode);}
+F TinyLid::PredictResampled(std::span<const float> audio,unsigned rate,LidMode mode,bool parallel)const{if(rate==16000){return Predict(audio,mode,parallel);}if(rate<1000||rate>768000){return{};}return Predict(Resample(audio.first(std::min<std::size_t>(audio.size(),30ULL*rate+1024)),rate,16000),mode,parallel);}
 }

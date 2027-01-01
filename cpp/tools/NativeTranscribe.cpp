@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "tinyasr/ZapRecognizer.h"
+#include "tinyasr/Parallel.h"
+#include <cstdlib>
 #include <fstream>
 #include <algorithm>
 #include <iostream>
@@ -8,7 +10,7 @@ int main(int argc,char** argv){
     if(argc<3||argc>5){std::cerr<<"Usage: tinyasr_native_cli model.tzf mono16k.f32 [language] [stream]\n";return 2;}
     try{
         std::string language;bool streaming=false;for(int i=3;i<argc;++i){if(std::string(argv[i])=="stream"){streaming=true;}else{language=argv[i];}}
-        auto recognizer=TinyASR::Recognizer::Load(argv[1],language);
+        auto recognizer=TinyASR::Recognizer::Load(argv[1],language);if(const auto* t=std::getenv("TINYASR_NATIVE_THREADS")){recognizer.SetExecutor(std::make_shared<TinyASR::Executor>(std::stoul(t)));}
         std::ifstream in(argv[2],std::ios::binary);if(!in){throw std::runtime_error("Cannot read PCM");}
         std::vector<float> audio;float v;while(in.read(reinterpret_cast<char*>(&v),4)){audio.push_back(v);}
         if(!in.eof()||in.gcount()){throw std::runtime_error("Invalid PCM");}

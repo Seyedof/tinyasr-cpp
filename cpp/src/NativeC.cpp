@@ -5,6 +5,7 @@
 #include "tinyasr/ZapRecognizer.h"
 #include "tinyasr/TinyLid.h"
 #include "tinyasr/TinyPar.h"
+#include "tinyasr/Parallel.h"
 #include "tinyasr/Tzf.h"
 #include "tinyasr/Vad.h"
 #include <algorithm>
@@ -41,22 +42,22 @@ template<class S>void Context(S& s,const char* t,const char* d,const char* c,flo
 }
 using namespace TinyASR;
 struct tinyasr_models{
- Src source;Bytes vad;std::shared_ptr<const TinyPar> para;std::vector<std::string> langs;uint32_t chunk=0;mutable std::mutex mutex;mutable std::map<std::string,std::shared_ptr<Recognizer>> cache;
+ Src source;Bytes vad;std::shared_ptr<const TinyPar> para;std::shared_ptr<Executor> executor;std::vector<std::string> langs;uint32_t chunk=0;mutable std::mutex mutex;mutable std::map<std::string,std::shared_ptr<Recognizer>> cache;
  tinyasr_models(Src s,Bytes v):source(std::move(s)),vad(std::move(v)){
   Vad::FromOnnx(vad);
   auto tzf=std::visit([](const auto& x){if constexpr(std::is_same_v<std::decay_t<decltype(x)>,Bytes>){return Tzf::Parse(x);}else{return Tzf::ParseFile(x);}},source);
-  langs=Recognizer::ModelLanguages(tzf);if(langs.empty()){throw std::runtime_error("No model languages");}chunk=Model(langs.front().c_str())->ChunkMs();}
+  langs=Recognizer::ModelLanguages(tzf);if(langs.empty()){throw std::runtime_error("No model languages");}chunk=Model(langs.front().c_str())->ChunkMs();if(auto bytes=std::get_if<Bytes>(&source)){Bytes empty;bytes->swap(empty);}}
  std::shared_ptr<Recognizer> Model(const char* l)const{
   auto req=Lower(Str(l));if(req.empty()||req.find(',')!=std::string::npos){throw std::runtime_error("Exactly one language required");}
   auto i=std::find_if(langs.begin(),langs.end(),[&](auto& s){return Lower(s)==req;});
   if(i==langs.end()){i=std::find_if(langs.begin(),langs.end(),[&](auto& l){auto s=Lower(l);return s.substr(0,s.find('-'))==req;});}
   if(i==langs.end()){throw std::runtime_error("Requested language is not in model");}
   std::lock_guard guard(mutex);auto j=cache.find(*i);if(j!=cache.end()){return j->second;}
-  auto m=std::make_shared<Recognizer>(std::visit([&](const auto& x){if constexpr(std::is_same_v<std::decay_t<decltype(x)>,Bytes>){return Recognizer::Parse(x,*i);}else{return Recognizer::Load(x,*i);}},source));cache.emplace(*i,m);return m;}
+  auto m=cache.empty()?std::make_shared<Recognizer>(std::visit([&](const auto& x){if constexpr(std::is_same_v<std::decay_t<decltype(x)>,Bytes>){return Recognizer::Parse(x,*i);}else{return Recognizer::Load(x,*i);}},source)):std::make_shared<Recognizer>(cache.begin()->second->WithLanguage(*i));m->SetExecutor(executor);cache.emplace(*i,m);return m;}
 };
 struct tinyasr_session{std::string lang,out;LiveSession value;};
 struct tinyasr_file{std::string lang,out;FileTranscription value;};
-struct TinylidModel{TinyLid value;};
+struct TinylidModel{TinyLid value;std::shared_ptr<Executor> executor;};
 extern "C" {
 uint32_t tinyasr_version(){return 10;}
 tinyasr_models* tinyasr_load(const uint8_t* a,size_t an,const uint8_t* v,size_t vn,char* err,size_t en){
@@ -69,9 +70,9 @@ void tinyasr_free(tinyasr_models* m){delete m;}
 uint32_t tinyasr_chunk_ms(const tinyasr_models* m){return m?m->chunk:0;}
 uint32_t tinyasr_lang_count(const tinyasr_models* m){return m?static_cast<uint32_t>(m->langs.size()):0;}
 const char* tinyasr_lang(const tinyasr_models* m,uint32_t i){return m&&i<m->langs.size()?m->langs[i].c_str():nullptr;}
-// Serial-only native scheduler pending.
-void tinyasr_set_threads(tinyasr_models*,uint32_t){}
-void tinyasr_set_parallel_for(tinyasr_models*,tinyasr_parallel_for,void*,uint32_t){}
+void tinyasr_set_threads(tinyasr_models* m,uint32_t n){if(!m){return;}try{std::lock_guard guard(m->mutex);m->executor=n>1?std::make_shared<Executor>(n):nullptr;for(auto& [lang,model]:m->cache){model->SetExecutor(m->executor);}}catch(...){}}
+void tinyasr_set_parallel_for(tinyasr_models* m,tinyasr_parallel_for fn,void* user,uint32_t n){if(!m){return;}try{std::lock_guard guard(m->mutex);m->executor=fn&&n>1?std::make_shared<Executor>(n,[fn,user](size_t count,const ParallelTask& f){fn(user,count,[](void* ctx,size_t i){(*static_cast<const ParallelTask*>(ctx))(i);},const_cast<ParallelTask*>(&f));}):nullptr;for(auto& [lang,model]:m->cache){model->SetExecutor(m->executor);}}catch(...){}}
+
 tinyasr_session* tinyasr_session_new(const tinyasr_models* m,const char* lang,double (*clock)(),uint32_t beam,int low,char* err,size_t en){
  if(!m){return nullptr;}try{Err(err,en,"");auto model=m->Model(lang);SessionOptions o;o.beam=beam?beam:4;o.lowCpu=low!=0;if(clock){o.clock=clock;}auto session=model->StartSession(m->vad,o);session.SetParagraph(m->para);return new tinyasr_session{model->Language(),{},std::move(session)};}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"Session error");return nullptr;}}
 const char* tinyasr_session_push(tinyasr_session* s,const float* p,size_t n){if(!s){return nullptr;}try{s->out=Events(s->value.Push(Audio(p,n)));return s->out.c_str();}catch(...){return nullptr;}}
@@ -88,14 +89,15 @@ const char* tinyasr_file_next(tinyasr_file* f){if(!f){return nullptr;}try{auto w
 float tinyasr_file_progress(const tinyasr_file* f){if(!f){return -1;}auto d=f->value.Duration();return d>0?std::min(1.0F,f->value.Position()/d):1;}
 float tinyasr_file_position(const tinyasr_file* f){return f?f->value.Position():-1;}
 void tinyasr_file_free(tinyasr_file* f){delete f;}
-TinylidModel* tinylid_load(const uint8_t* m,size_t n){if(!m){return nullptr;}try{return new TinylidModel{TinyLid::Parse({m,n})};}catch(...){return nullptr;}}
+TinylidModel* tinylid_load(const uint8_t* m,size_t n){if(!m){return nullptr;}try{return new TinylidModel{TinyLid::Parse({m,n}),{}};}catch(...){return nullptr;}}
 void tinylid_free(TinylidModel* m){delete m;}
 uint32_t tinylid_num_languages(const TinylidModel* m){return m?static_cast<uint32_t>(m->value.Languages().size()):0;}
 const char* tinylid_language(const TinylidModel* m,uint32_t i){return m&&i<m->value.Languages().size()?m->value.Languages()[i].c_str():nullptr;}
-int32_t tinylid_predict(const TinylidModel* m,const float* a,size_t n,uint32_t rate,int32_t exact,float* out){if(!m||!a||!out){return -1;}try{auto p=m->value.PredictResampled({a,n},rate,exact?LidMode::Exact:LidMode::Fast);if(p.empty()){return -1;}std::copy(p.begin(),p.end(),out);return 0;}catch(...){return -1;}}
-void tinylid_set_threads(TinylidModel*,uint32_t){}
-void tinylid_set_parallel_for(TinylidModel*,tinylid_parallel_for,void*,uint32_t){}
-int32_t tinylid_predict_parallel(const TinylidModel* m,const float* a,size_t n,uint32_t r,int32_t e,float* p){return tinylid_predict(m,a,n,r,e,p);}
+int32_t tinylid_predict(const TinylidModel* m,const float* a,size_t n,uint32_t rate,int32_t exact,float* out){if(!m||!a||!out){return -1;}try{auto p=m->value.PredictResampled({a,n},rate,exact?LidMode::Exact:LidMode::Fast,false);if(p.empty()){return -1;}std::copy(p.begin(),p.end(),out);return 0;}catch(...){return -1;}}
+void tinylid_set_threads(TinylidModel* m,uint32_t n){if(!m){return;}try{m->executor=n>1?std::make_shared<Executor>(n):nullptr;m->value.SetExecutor(m->executor);}catch(...){}}
+void tinylid_set_parallel_for(TinylidModel* m,tinylid_parallel_for fn,void* user,uint32_t n){if(!m){return;}try{m->executor=fn&&n>1?std::make_shared<Executor>(n,[fn,user](size_t count,const ParallelTask& f){fn(user,count,[](void* ctx,size_t i){(*static_cast<const ParallelTask*>(ctx))(i);},const_cast<ParallelTask*>(&f));}):nullptr;m->value.SetExecutor(m->executor);}catch(...){}}
+
+int32_t tinylid_predict_parallel(const TinylidModel* m,const float* a,size_t n,uint32_t r,int32_t e,float* p){if(!m||!a||!p){return -1;}try{auto probs=m->value.PredictResampled({a,n},r,e?LidMode::Exact:LidMode::Fast,true);if(probs.empty()){return -1;}std::copy(probs.begin(),probs.end(),p);return 0;}catch(...){return -1;}}
 int32_t tinylid_detect(const TinylidModel* m,const float* a,size_t n,const char* cand,char* out,size_t len,float* prob){if(out&&len){*out=0;}if(!m||!a||!out||!len){return -1;}try{auto d=m->value.Detect({a,n},Split(cand));if(!d){return 0;}if(d->first.size()>=len){return -1;}Err(out,len,d->first);if(prob){*prob=d->second;}return 1;}catch(...){return -1;}}
 int32_t tinylid_restrict(const TinylidModel* m,const float* p,const char* langs,float* out){if(!m||!p||!out){return -1;}try{auto a=m->value.Restrict({p,m->value.Languages().size()},Split(langs));std::copy(a.begin(),a.end(),out);return 0;}catch(...){return -1;}}
 int32_t tinylid_set_vad(TinylidModel* m,const uint8_t* v,size_t n){if(!m||!v){return -1;}try{m->value.SetVad({v,n});return 0;}catch(...){return -1;}}

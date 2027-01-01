@@ -8,7 +8,7 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | ONNX protobuf Tensor initializers/subgraphs | src/onnx.rs | Native C++ implemented; exercised with real Silero model and malformed input |
 | Silero VAD v5/v6 state, STFT, convolution, LSTM | src/vad.rs | Native scalar C++ implemented; tested v6 model as described below; v5 not separately tested |
 | TZF1Ã¢â‚¬â€œTZF7 container reader and integer codes/FP16 storage | src/model.rs: weight section | Native C++ implemented; real Persian TZF7 + corruption tests; older models not separately exercised |
-| CPU kernels, int4/int8 GEMM and SIMD | src/kernels.rs | Native scalar linear/GEMM including int8 and split int16 activation precision; int4/int8 scalar parity verified; SIMD, attention and remaining primitives pending |
+| CPU kernels, int4/int8 GEMM and SIMD | src/kernels.rs | Native scalar linear/GEMM including int8 and split int16 activation precision; int4/int8 scalar parity verified; SSE2 packed dot kernel tested and NEON path added; AVX2/AVX512 and target-specific tuning pending |
 | Greedy Zapformer decoder and TDT/RNN-T joiner | src/model.rs | Native greedy Zapformer and Zipformer2, selected-language vocabulary filtering, TDT/RNN-T and optional LSTM. Real Persian and tr-az models tested. EOU probability head, beam/context and integrated segmentation implemented; file parity measured, live timing mismatch outstanding |
 | Zapformer encoder | src/zapformer.rs | Native scalar encoder, exact Persian full-context and causal attention outputs on fixture |
 | Zipformer2 encoder | src/model.rs: encoder | Native scalar full and cached-streaming encoder; tested Turkish/Azerbaijani model |
@@ -17,8 +17,8 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Bounded raw streaming tokens for both architectures tested against upstream; native incremental 40ms VAD flags and pause compression implemented. Native high-level file and session orchestration implemented. One live timestamp mismatch observed (80 ms); event-level parity remains open |
 | Paragraph model and punctuation | src/tinypar.rs | Native TPAR4 model, features, transformer, full and incremental formatting integrated; English/Persian probabilities and break sequence match reference, long-audio Replace parity pending |
 | Language ID and VAD-based language selection | src/lid | Native TLID v1, fast/exact prediction, VAD ranges, resampling and language restrictions implemented; fast-mode Persian fixture top five matches, maximum probability deviation 0.0032073; further numerical and exact-mode parity pending |
-| Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Pending |
-| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, native C ABI symbols exported, serial behavior and LID available; TinyPar now integrated; thread callbacks pending; optional reference adapter exists |
+| Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Lazy native pool + host callback, deterministic rows and shared immutable language weights; packed SSE2/NEON integer dot kernel; ARM runtime, affinity/spin/wake tuning and scratch pools pending |
+| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, native C ABI symbols exported, serial behavior and LID available; TinyPar, native worker and host callbacks integrated; all 39 non-WASM C symbols verified; optional reference adapter exists |
 | Android/iOS/Windows/Linux/macOS cross-target verification, WASM | Upstream web and integration docs | Pending; Windows x64 tested only |
 
 ## Acceptance gates
@@ -51,6 +51,9 @@ The parity fixture audio and large model files are kept outside Git. The native 
 - Native live session comparison on the Persian clip reproduced the commit text but observed an 80ms timestamp mismatch (native 0.68–0.88s, Rust 0.76–0.96s). Full event-level parity is not yet established.
 - C++ context graph unit tests added.
 
-- Native C ABI smoke tests verify null objects, corrupted data, strict language requirements and lifetime. Real Persian model/file output after freeing model handle: same text and 0.68–0.88 seconds. C ABI threading switches remain no-op; TinyPar originally rejected unsupported use; now real binding is tested. Native C++ only build 8/8 smoke tests passed.
+- Native C ABI smoke tests verify null objects, corrupted data, strict language requirements and lifetime. Real Persian model/file output after freeing model handle: same text and 0.68–0.88 seconds. C ABI threading switches now implemented; TinyPar originally rejected unsupported use; now real binding is tested. Native C++ only build 8/8 smoke tests passed.
 
 - Native TinyPar official model (809,036 bytes) compared to upstream: max probability difference 2.9e-8 on English and Persian ten-sentence samples, exact paragraph break sequences 00000200000 / 00000002000. C ABI with actual TPAR4 attached successfully transcribed the short Persian audio. Pure native CTest 9/9 passed.
+
+- Native pool and host callback regression, 10/10 CTest. Integer SSE2 dot product exact against the original 130-value oracle. Four native workers: 4.38s serial to 1.26s (scalar), 0.88s with SSE2 packed dot. Shared native language model loaded eight official TZF packs and all 26 codes, with equivalent per-language masking / model metadata. CMake-installed independent consumer built/ran; dumpbin verifies all 39 non-WASM C ABI symbols are present; no Rust linked.
+- Independent direct upstream Rust live-session debug confirmed final beam IDs/frames and frozen word timestamp 0.68–0.88s exactly match native. Previously built C ABI reference still returned 0.76–0.96s; a clean reference rebuild is in progress to distinguish artifact/feature behavior.

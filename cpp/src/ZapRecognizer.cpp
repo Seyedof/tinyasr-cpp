@@ -2,6 +2,7 @@
 // Native single-language Zapformer greedy recognition from upstream src/model.rs.
 #include "tinyasr/ZapRecognizer.h"
 #include "tinyasr/TinyPar.h"
+#include "tinyasr/Parallel.h"
 #include <deque>
 #include "tinyasr/ZapEncoder.h"
 #include "tinyasr/ZipEncoder.h"
@@ -118,26 +119,29 @@ struct Recurrent {
     }
 };
 }
+struct LanguageVariant{Floats enc,dec;std::string code;std::vector<std::uint32_t> ids;Linear joiner;Text::Rules rules;};
 struct ZapRecognizer::Impl {
-    Encoder encoder;Floats langEnc,langDec;
+    std::shared_ptr<const Encoder> encoder;Floats langEnc,langDec;
     std::string language;std::vector<std::string> pieces;
-    Floats embeddings,conv;std::size_t dim,context,k1,chunk,left;
+    std::shared_ptr<const Floats> embeddings,conv;std::size_t dim,context,k1,chunk,left;
     std::optional<Conv2> conv2;std::optional<Recurrent> lstm;
     Linear encProj,decProj,joiner;std::vector<std::uint32_t> ids;
     std::optional<Linear> duration;std::optional<Head> head;Text::Rules rules;float vadOn=0.5F,vadOff=0.35F;
+    std::shared_ptr<Executor> executor;
+    std::shared_ptr<const std::vector<LanguageVariant>> variants;
     struct State{
         std::vector<std::uint32_t> context;Floats h,c,out;std::size_t skip=0,run=0;
     };
     Floats Emb(std::uint32_t id)const{
         if(id==NoToken){return Floats(dim);}
-        const std::size_t pos=static_cast<std::size_t>(id)*dim;if(pos+dim>embeddings.size()){throw std::runtime_error("Invalid token embedding");}
-        return Floats(embeddings.begin()+pos,embeddings.begin()+pos+dim);
+        const std::size_t pos=static_cast<std::size_t>(id)*dim;if(pos+dim>embeddings->size()){throw std::runtime_error("Invalid token embedding");}
+        return Floats(embeddings->begin()+pos,embeddings->begin()+pos+dim);
     }
     Floats Conv1(std::span<const float> rows)const{
         Floats out(dim);
         for(std::size_t g=0;g<dim/4;++g){
             for(std::size_t k=0;k<k1;++k){for(std::size_t i=0;i<4;++i){for(std::size_t l=0;l<4;++l){
-                const auto o=g*4+l;out[o]+=conv[(o*4+i)*k1+k]*rows[k*dim+g*4+i];
+                const auto o=g*4+l;out[o]+=(*conv)[(o*4+i)*k1+k]*rows[k*dim+g*4+i];
             }}}
         }
         for(auto& v:out){v=std::max(v,0.0F);}return out;
@@ -283,7 +287,7 @@ struct ZapRecognizer::Impl {
     }
     std::pair<Floats,std::size_t> EncodeAudio(std::span<const float> pcm)const{
         const auto frames=Fbank::NumFrames(pcm.size());if(frames<16){return{{},0};}
-        Fbank fbank;auto feat=fbank.Frames(pcm,0,frames);return std::visit([&](const auto& e){return e.Encode(feat,frames,langEnc);},encoder);
+        Fbank fbank;auto feat=fbank.Frames(pcm,0,frames);return std::visit([&](const auto& e){return e.Encode(feat,frames,langEnc);},*encoder);
     }
     std::vector<Token> Full(std::span<const float> pcm,std::size_t beam=1,const ContextGraph* context=nullptr)const{auto [enc,n]=EncodeAudio(pcm);return Search(enc,n,beam,context);}
     std::optional<float> HeadOn(std::span<const float> enc,std::size_t n,std::vector<Token>* result=nullptr)const{
@@ -307,6 +311,7 @@ ZapRecognizer ZapRecognizer::Load(const std::filesystem::path& path,const std::s
 }
 ZapRecognizer ZapRecognizer::Parse(std::span<const std::uint8_t> bytes,const std::string& requested){return LoadWeights(Tzf::Parse(bytes),requested);}
 std::vector<std::string> ZapRecognizer::ModelLanguages(Tzf& w){return Languages(w,w.Setting("n_langs",1,256)).first;}
+void ZapRecognizer::SetExecutor(std::shared_ptr<Executor> exec){m_impl->executor=std::move(exec);}
 std::uint32_t ZapRecognizer::ChunkMs()const noexcept{return static_cast<std::uint32_t>(m_impl->chunk*20);}
 ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
     const auto n=w.Setting("n_langs",1,256);auto [codes,own]=Languages(w,n);const auto lang=SelectLanguage(codes,requested);
@@ -314,7 +319,7 @@ ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
     Encoder enc=zap?Encoder(ZapEncoder::Load(w)):Encoder(ZipEncoder::Load(w));
     auto le=w.Take("lang_embed.weight").Floats();const auto d0=InputDim(enc);
     if(le.size()<n*d0){throw std::runtime_error("Invalid encoder language vector");}
-    Floats langEnc(le.begin()+lang*d0,le.begin()+(lang+1)*d0);
+
     auto emb=w.Take("decoder.embedding.weight");if(emb.dimensions.size()<2||!emb.dimensions[0]){throw std::runtime_error("Invalid embedding");}
     auto embeddings=emb.Floats();const auto dim=embeddings.size()/emb.dimensions[0];if(!dim||dim%4){throw std::runtime_error("Invalid embedding dimension");}
     const auto context=w.Setting("context",1,16),k2=w.Config().contains("dec_conv2_k")?w.Setting("dec_conv2_k",0,16):0;
@@ -323,7 +328,7 @@ ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
     auto conv=w.Vector("decoder.conv.weight",dim*4*k1);std::optional<Conv2> conv2;
     if(k2>1){conv2=Conv2{k2,w.Vector("decoder.conv2_dw.weight",dim*k2),w.Vector("decoder.conv2_dw.bias",dim),
         LoadLinear(w,"decoder.conv2_in",true,dim,dim),LoadLinear(w,"decoder.conv2_out",false,dim/2,dim),w.Scalar("decoder.conv2_gate.g")};}
-    Floats langDec;if(w.Has("lang_dec.weight")){auto ld=w.Take("lang_dec.weight").Floats();if(ld.size()<n*dim){throw std::runtime_error("Invalid decoder language vector");}langDec.assign(ld.begin()+lang*dim,ld.begin()+(lang+1)*dim);}
+    Floats ld;if(w.Has("lang_dec.weight")){ld=w.Take("lang_dec.weight").Floats();if(ld.size()<n*dim){throw std::runtime_error("Invalid decoder language vector");}}
     auto encProj=LoadLinear(w,"joiner.encoder_proj",true,OutputDim(enc));const auto jd=encProj.Outputs();
     auto decProj=LoadLinear(w,"joiner.decoder_proj",true,dim,jd);
     const auto shared=w.Setting("shared",0,1<<16),size=w.Setting("lang_size",0,1<<16);
@@ -331,22 +336,6 @@ ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
     const auto vocab=jw.dimensions[0];
     if(shared+size==0||shared+n*size>vocab||vocab>emb.dimensions[0]||vocab>w.Pieces().size()){throw std::runtime_error("Invalid vocabulary");}
     auto jb=w.Vector("joiner.output_linear.bias",vocab);
-    std::set<std::string> mine,theirs;for(auto& c:Chars(own[lang])){mine.insert(c);}
-    for(auto& letters:own){for(auto& c:Chars(letters)){if(!mine.contains(c)){theirs.insert(c);}}}
-    const bool firstAll=!w.Config().contains("first_block_all")||w.Config().at("first_block_all")!=0;
-    std::vector<std::uint32_t> ids;const auto first=(firstAll||lang==0)?shared+size:shared;
-    for(std::size_t i=0;i<first;++i){ids.push_back(static_cast<std::uint32_t>(i));}
-    if(lang!=0){for(std::size_t i=shared+lang*size;i<shared+(lang+1)*size;++i){ids.push_back(static_cast<std::uint32_t>(i));}}
-    if(!theirs.empty()){std::erase_if(ids,[&](auto id){for(const auto& c:Chars(w.Pieces()[id])){if(theirs.contains(c)){return true;}}return false;});}
-    if(ids.empty()||ids.front()!=0){throw std::runtime_error("No blank output");}
-    Floats selectedBias;for(auto id:ids){selectedBias.push_back(jb[id]);}
-    TensorWeights selected;selected.dimensions={ids.size(),jd};
-    if(auto q=std::get_if<QuantizedWeights>(&jw.data);q&&q->PerRow(jd)){
-        QuantizedWeights rows{8,jd,jd,{},{}};
-        for(auto id:ids){rows.scales.push_back(q->Scale(id,0));rows.codes.insert(rows.codes.end(),q->codes.begin()+id*jd,q->codes.begin()+(id+1)*jd);}
-        selected.data=std::move(rows);
-    }else{auto all=jw.Floats();if(all.size()!=vocab*jd){throw std::runtime_error("Invalid joiner weights");}Floats values;for(auto id:ids){values.insert(values.end(),all.begin()+id*jd,all.begin()+(id+1)*jd);}selected.data=std::move(values);}
-    Linear joiner(std::move(selected),std::move(selectedBias));
     std::optional<Linear> duration;if(w.Has("joiner.duration_linear.weight")){duration=LoadLinear(w,"joiner.duration_linear",true,jd);if(duration->Outputs()<2){throw std::runtime_error("Invalid duration head");}}
     std::optional<Recurrent> recurrent;
     if(w.Has("decoder.lstm.weight_ih_l0")){
@@ -357,7 +346,25 @@ ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
             Named(w,"decoder.lstm_proj.weight",hidden,dim),w.Scalar("decoder.lstm_gate_m.g"),hidden};
     }
     auto head=Head::Load(w,OutputDim(enc),dim);
-    Text::Rules rules;rules.code=codes[lang];auto key="lang."+std::to_string(lang)+".";
+    std::vector<LanguageVariant> variants;variants.reserve(n);
+    for(std::size_t variant=0;variant<n;++variant){
+    std::set<std::string> mine,theirs;for(auto& c:Chars(own[variant])){mine.insert(c);}
+    for(auto& letters:own){for(auto& c:Chars(letters)){if(!mine.contains(c)){theirs.insert(c);}}}
+    const bool firstAll=!w.Config().contains("first_block_all")||w.Config().at("first_block_all")!=0;
+    std::vector<std::uint32_t> ids;const auto first=(firstAll||variant==0)?shared+size:shared;
+    for(std::size_t i=0;i<first;++i){ids.push_back(static_cast<std::uint32_t>(i));}
+    if(variant!=0){for(std::size_t i=shared+variant*size;i<shared+(variant+1)*size;++i){ids.push_back(static_cast<std::uint32_t>(i));}}
+    if(!theirs.empty()){std::erase_if(ids,[&](auto id){for(const auto& c:Chars(w.Pieces()[id])){if(theirs.contains(c)){return true;}}return false;});}
+    if(ids.empty()||ids.front()!=0){throw std::runtime_error("No blank output");}
+    Floats selectedBias;for(auto id:ids){selectedBias.push_back(jb[id]);}
+    TensorWeights selected;selected.dimensions={ids.size(),jd};
+    if(auto q=std::get_if<QuantizedWeights>(&jw.data);q&&q->PerRow(jd)){
+        QuantizedWeights rows{8,jd,jd,{},{}};
+        for(auto id:ids){rows.scales.push_back(q->Scale(id,0));rows.codes.insert(rows.codes.end(),q->codes.begin()+id*jd,q->codes.begin()+(id+1)*jd);}
+        selected.data=std::move(rows);
+    }else{auto all=jw.Floats();if(all.size()!=vocab*jd){throw std::runtime_error("Invalid joiner weights");}Floats values;for(auto id:ids){values.insert(values.end(),all.begin()+id*jd,all.begin()+(id+1)*jd);}selected.data=std::move(values);}
+    Linear joiner(std::move(selected),std::move(selectedBias));
+    Text::Rules rules;rules.code=codes[variant];auto key="lang."+std::to_string(variant)+".";
     auto get=[&](const std::string& name){auto it=w.Text().find(key+name);return it==w.Text().end()?std::string():it->second;};
     if(auto stop=Text::Codepoints(get("full_stop"));!stop.empty()){rules.fullStop=stop.front().second;}
     if(auto quotes=Text::Codepoints(get("quotes"));quotes.size()>=2){rules.quotes=std::pair{quotes[0].second,quotes[1].second};}
@@ -366,19 +373,25 @@ ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
     else if(!unit.empty()){throw std::runtime_error("Unknown timed units");}
     if(w.Text().empty()&&rules.code=="km"){rules.fullStop=0x17d4;rules.quotes=std::pair{char32_t(0x201c),char32_t(0x201d)};rules.units=Text::Units::Khmer;}
     rules.ends=get("ends");rules.trim=get("trim");
+        Floats langEnc(le.begin()+variant*d0,le.begin()+(variant+1)*d0),langDec;
+        if(!ld.empty()){langDec.assign(ld.begin()+variant*dim,ld.begin()+(variant+1)*dim);}
+        variants.push_back({std::move(langEnc),std::move(langDec),codes[variant],std::move(ids),std::move(joiner),std::move(rules)});
+    }
     const auto prob=[&](const char* k,float def){auto i=w.Text().find(k);if(i==w.Text().end()){return def;}
         std::size_t end=0;auto v=std::stof(i->second,&end);if(end!=i->second.size()||!std::isfinite(v)||v<0||v>1){throw std::runtime_error("Invalid VAD threshold");}return v;};
     auto vadOn=prob("vad_on",0.5F),vadOff=prob("vad_off",0.35F);if(vadOff>vadOn){throw std::runtime_error("Invalid VAD hysteresis");}
-    const auto language=codes[lang];auto pieces=w.Pieces();
-    return ZapRecognizer(std::make_shared<Impl>(Impl{std::move(enc),std::move(langEnc),std::move(langDec),language,std::move(pieces),
-        std::move(embeddings),std::move(conv),dim,context,k1,w.Setting("chunk",1,512),w.Setting("left_context",0,1024),std::move(conv2),std::move(recurrent),std::move(encProj),std::move(decProj),std::move(joiner),std::move(ids),std::move(duration),std::move(head),std::move(rules),vadOn,vadOff}));
+    auto all=std::make_shared<std::vector<LanguageVariant>>(std::move(variants));const auto& selected=(*all)[lang];auto pieces=w.Pieces();
+    return ZapRecognizer(std::make_shared<Impl>(Impl{std::make_shared<Encoder>(std::move(enc)),selected.enc,selected.dec,selected.code,std::move(pieces),
+        std::make_shared<Floats>(std::move(embeddings)),std::make_shared<Floats>(std::move(conv)),dim,context,k1,w.Setting("chunk",1,512),w.Setting("left_context",0,1024),std::move(conv2),std::move(recurrent),std::move(encProj),std::move(decProj),selected.joiner,selected.ids,std::move(duration),std::move(head),selected.rules,vadOn,vadOff,{},all}));
+
 }
+ZapRecognizer ZapRecognizer::WithLanguage(const std::string& lang)const{std::vector<std::string> codes;for(auto& v:*m_impl->variants){codes.push_back(v.code);}const auto& v=(*m_impl->variants)[SelectLanguage(codes,lang)];auto copy=std::make_shared<Impl>(*m_impl);copy->langEnc=v.enc;copy->langDec=v.dec;copy->language=v.code;copy->ids=v.ids;copy->joiner=v.joiner;copy->rules=v.rules;return ZapRecognizer(std::move(copy));}
 const std::string& ZapRecognizer::Language() const noexcept{return m_impl->language;}
 std::optional<ContextGraph> ZapRecognizer::BuildContext(std::span<const ContextSource> sources,float score)const{return ContextGraph::FromSources(m_impl->pieces,m_impl->ids,sources,score);}
 std::optional<ContextGraph> ZapRecognizer::BuildContextPhrases(std::span<const std::string> phrases,float score)const{return ContextGraph::FromPhrases(m_impl->pieces,m_impl->ids,phrases,score);}
-std::optional<float> ZapRecognizer::EndOfTurn(std::span<const float> pcm)const{return m_impl->Eou(pcm);}
+std::optional<float> ZapRecognizer::EndOfTurn(std::span<const float> pcm)const{ParallelScope scope(m_impl->executor);return m_impl->Eou(pcm);}
 std::vector<Token> ZapRecognizer::Recognize(std::span<const float> pcm,std::size_t beam,const ContextGraph* context)const{
-    return m_impl->Full(pcm,beam,context);
+    ParallelScope scope(m_impl->executor);return m_impl->Full(pcm,beam,context);
 }
 std::string ZapRecognizer::JoinPieces(std::span<const Token> tokens)const{
     std::string text;constexpr std::string_view marker="\xE2\x96\x81";
@@ -397,14 +410,14 @@ struct ZapStream::Impl{
     std::size_t audio0=0,feat0=0,nfeat=0,chunks=0;
     ZapRecognizer::Impl::State state;
     bool finished=false;
-    explicit Impl(std::shared_ptr<ZapRecognizer::Impl> m):model(std::move(m)),state(model->Begin()){if(auto zip=std::get_if<ZipEncoder>(&model->encoder)){zipState=zip->Start();}}
+    explicit Impl(std::shared_ptr<ZapRecognizer::Impl> m):model(std::move(m)),state(model->Begin()){if(auto zip=std::get_if<ZipEncoder>(model->encoder.get())){zipState=zip->Start();}}
     std::size_t Window()const noexcept{return 2*model->chunk+13;}
     std::vector<Token> Chunk(std::span<const float> feat){
-        if(auto zip=std::get_if<ZipEncoder>(&model->encoder)){
+        if(auto zip=std::get_if<ZipEncoder>(model->encoder.get())){
             auto [enc,frames]=zip->EncodeChunk(*zipState,feat,model->langEnc);
             return model->Greedy(enc,frames,state,static_cast<std::uint32_t>(chunks*model->chunk/2));
         }
-        const auto& zap=std::get<ZapEncoder>(model->encoder);
+        const auto& zap=std::get<ZapEncoder>(*model->encoder);
         const auto win=Window(),step=2*model->chunk,maxF=2*(model->left+model->chunk)+13;
         if(zapFeatures.empty()){zapFeatures.assign(feat.begin(),feat.end());}
         else{
@@ -441,10 +454,12 @@ ZapStream& ZapStream::operator=(ZapStream&&) noexcept=default;
 ZapStream::~ZapStream()=default;
 ZapStream ZapRecognizer::StartStream()const{return ZapStream(std::make_unique<ZapStream::Impl>(m_impl));}
 std::vector<Token> ZapStream::Push(std::span<const float> pcm){
+    ParallelScope scope(m_impl->model->executor);
     if(m_impl->finished){throw std::logic_error("Cannot push after stream finish");}
     return m_impl->Push(pcm);
 }
 std::vector<Token> ZapStream::Finish(){
+    ParallelScope scope(m_impl->model->executor);
     if(m_impl->finished){return{};}
     Floats padding(std::max<std::size_t>(m_impl->Window()*160,16000));
     auto out=m_impl->Push(padding);m_impl->finished=true;auto tail=m_impl->Push({});
@@ -580,10 +595,11 @@ FileTranscription::~FileTranscription()=default;
 FileTranscription ZapRecognizer::StartFile(std::span<const std::uint8_t> vadModel,std::size_t beam)const{return FileTranscription(std::make_unique<FileTranscription::Impl>(m_impl,Vad::FromOnnx(vadModel),beam));}
 void FileTranscription::Push(std::span<const float> pcm){m_impl->Push(pcm);}
 void FileTranscription::Finish(){m_impl->Finish();}
+void FileTranscription::SetExecutor(std::shared_ptr<Executor> exec){m_impl->model->executor=std::move(exec);}
 void FileTranscription::SetParagraph(std::shared_ptr<const TinyPar> para){m_impl->para=std::move(para);}
 void FileTranscription::SetContext(std::span<const ContextSource> sources,float score){m_impl->graph=ContextGraph::FromSources(m_impl->model->pieces,m_impl->model->ids,sources,score);}
 void FileTranscription::SetContextPhrases(std::span<const std::string> phrases,float score){m_impl->graph=ContextGraph::FromPhrases(m_impl->model->pieces,m_impl->model->ids,phrases,score);}
-std::optional<std::vector<Text::Word>> FileTranscription::Next(){return m_impl->Next();}
+std::optional<std::vector<Text::Word>> FileTranscription::Next(){ParallelScope scope(m_impl->model->executor);return m_impl->Next();}
 float FileTranscription::Position()const noexcept{return static_cast<float>(m_impl->open0)*0.04F;}
 float FileTranscription::Duration()const noexcept{return static_cast<float>((m_impl->totalSamples+639)/640)*0.04F;}
 std::size_t FileTranscription::BufferedSamples()const noexcept{return m_impl->audio.size();}
@@ -695,7 +711,7 @@ struct LiveSession::Impl{
         auto [frames,flags]=Frames(a,b);auto compressed=CompressSpeech(frames,flags,a);decLen=static_cast<std::int64_t>(compressed.frameMap.size())*FR;
         if(compressed.frameMap.empty()){return;}const auto t0=Now();
         auto tk=model->Full(compressed.audio,options.lowCpu&&!finalPass?1:options.beam,graph?&*graph:nullptr);
-        const auto secs=Now()-t0;if(!skipStream&&compressed.audio.size()>=SR&&secs/(static_cast<double>(compressed.audio.size())/SR)>0.45){skipStream=true;stoks.clear();}
+                const auto secs=Now()-t0;if(!skipStream&&compressed.audio.size()>=SR&&secs/(static_cast<double>(compressed.audio.size())/SR)>0.45){skipStream=true;stoks.clear();}
         const double mult=skipStream?1.5:options.lowCpu?3.0:2.0;gap=mult*secs*SR;
         for(auto& t:tk){t.frame=static_cast<std::uint32_t>(compressed.frameMap[std::min<std::size_t>(t.frame,compressed.frameMap.size()-1)]);}
         auto all=Text::Words(model->pieces,tk),prev=std::move(open);open.clear();const auto o0=open0/static_cast<double>(SR)-0.02;
@@ -774,8 +790,9 @@ LiveSession::LiveSession(LiveSession&&)noexcept=default;
 LiveSession& LiveSession::operator=(LiveSession&&)noexcept=default;
 LiveSession::~LiveSession()=default;
 LiveSession ZapRecognizer::StartSession(std::span<const std::uint8_t> vadModel,const SessionOptions& options)const{return LiveSession(std::make_unique<LiveSession::Impl>(m_impl,Vad::FromOnnx(vadModel),options));}
-std::vector<SessionEvent> LiveSession::Push(std::span<const float> pcm){return m_impl->Push(pcm);}
-std::vector<SessionEvent> LiveSession::Finish(){return m_impl->Finish();}
+std::vector<SessionEvent> LiveSession::Push(std::span<const float> pcm){ParallelScope scope(m_impl->model->executor);return m_impl->Push(pcm);}
+std::vector<SessionEvent> LiveSession::Finish(){ParallelScope scope(m_impl->model->executor);return m_impl->Finish();}
+void LiveSession::SetExecutor(std::shared_ptr<Executor> exec){m_impl->model->executor=std::move(exec);}
 void LiveSession::SetParagraph(std::shared_ptr<const TinyPar> para){m_impl->para=std::move(para);}
 void LiveSession::SetContext(std::span<const ContextSource> sources,float score){m_impl->graph=ContextGraph::FromSources(m_impl->model->pieces,m_impl->model->ids,sources,score);}
 void LiveSession::SetContextPhrases(std::span<const std::string> phrases,float score){m_impl->graph=ContextGraph::FromPhrases(m_impl->model->pieces,m_impl->model->ids,phrases,score);}

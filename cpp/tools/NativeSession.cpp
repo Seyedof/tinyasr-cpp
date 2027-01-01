@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "tinyasr/ZapRecognizer.h"
+#include "tinyasr/Parallel.h"
+#include <cstdlib>
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -31,7 +33,7 @@ void Events(const std::vector<TinyASR::SessionEvent>& events){
 int main(int argc,char** argv){
     if(argc!=5){std::cerr<<"Usage: tinyasr_session_cli model vad language mono16k.f32\n";return 2;}
     try{
-        auto model=TinyASR::Recognizer::Load(argv[1],argv[3]);std::ifstream vad(argv[2],std::ios::binary);if(!vad){throw std::runtime_error("Cannot open VAD");}
+        auto model=TinyASR::Recognizer::Load(argv[1],argv[3]);if(const auto* t=std::getenv("TINYASR_NATIVE_THREADS")){model.SetExecutor(std::make_shared<TinyASR::Executor>(std::stoul(t)));}std::ifstream vad(argv[2],std::ios::binary);if(!vad){throw std::runtime_error("Cannot open VAD");}
         std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(vad)),{});TinyASR::SessionOptions options;
         // Deterministic comparison mode: no wall-clock based CPU fallback.
         options.clock=[](){return 0.0;};options.lowCpu=true;options.beam=4;

@@ -15,6 +15,7 @@
 namespace TinyASR {
 class Tzf;
 class TinyPar;
+class Executor;
 class ZapStream;
 class FileTranscription;
 class LiveSession;
@@ -25,6 +26,8 @@ public:
     static ZapRecognizer Parse(std::span<const std::uint8_t> model,const std::string& language={});
     static std::vector<std::string> ModelLanguages(Tzf& model);
     std::uint32_t ChunkMs()const noexcept;
+    ZapRecognizer WithLanguage(const std::string& language)const;
+    void SetExecutor(std::shared_ptr<Executor> exec);
     ZapRecognizer(ZapRecognizer&&) noexcept;
     ZapRecognizer& operator=(ZapRecognizer&&) noexcept;
     ~ZapRecognizer();
@@ -71,6 +74,7 @@ public:
     ~FileTranscription();
     void Push(std::span<const float> pcm);
     void Finish();
+    void SetExecutor(std::shared_ptr<Executor> exec);
     void SetParagraph(std::shared_ptr<const TinyPar> para);
     void SetContext(std::span<const ContextSource> sources,float score=0);
     void SetContextPhrases(std::span<const std::string> phrases,float score=0);
@@ -104,6 +108,7 @@ public:
     ~LiveSession();
     std::vector<SessionEvent> Push(std::span<const float> pcm);
     std::vector<SessionEvent> Finish();
+    void SetExecutor(std::shared_ptr<Executor> exec);
     void SetParagraph(std::shared_ptr<const TinyPar> para);
     void SetContext(std::span<const ContextSource> sources,float score=0);
     void SetContextPhrases(std::span<const std::string> phrases,float score=0);

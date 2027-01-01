@@ -3,6 +3,7 @@
 #pragma once
 #include "tinyasr/Tzf.h"
 #include <span>
+#include <memory>
 #include <vector>
 namespace TinyASR {
 enum class Precision { Float, Integer8, Integer16 };
@@ -15,7 +16,7 @@ public:
     std::size_t Inputs() const noexcept;
     std::vector<float> Apply(std::span<const float> activations,std::size_t rows,Precision precision=Precision::Integer8) const;
 private:
-    TensorWeights m_weights;
+    std::shared_ptr<const TensorWeights> m_weights;
     std::vector<float> m_bias;
     std::size_t m_outputs{},m_inputs{};
 };

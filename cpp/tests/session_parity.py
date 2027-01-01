@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pass native and upstream-adapter CLI binaries and the same inputs.
-import json,subprocess,sys,math
+import json,subprocess,sys,math,os
 native,oracle,*args=sys.argv[1:]
 def run(path):
- p=subprocess.run([path,*args],capture_output=True,check=True,encoding='utf-8')
+ env=os.environ.copy();env["TINYASR_INT8"]="scalar";env["TINYASR_X86"]="sse2"
+ p=subprocess.run([path,*args],capture_output=True,check=True,encoding='utf-8',env=env)
  return [json.loads(x) for x in p.stdout.splitlines() if x]
 a,b=run(native),run(oracle)
 def eq(a,b):
