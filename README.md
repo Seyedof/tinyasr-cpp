@@ -1,4 +1,4 @@
-> **C++ native migration fork:** See [cpp/README.md](cpp/README.md) and [migration status](cpp/PORTING_PLAN.md). Native recognizer is in progress; upstream Rust remains intact.
+> **C++ native migration fork:** See [cpp/README.md](cpp/README.md) and [migration status](cpp/PORTING_PLAN.md). Standalone C++20 recognition, language ID, paragraph formatting and C ABI are available; all 37 official model packs passed native inference smoke. Upstream Rust remains intact as a reference. Mobile builds and full production corpus verification remain pending.
 
 # tinyasr
 

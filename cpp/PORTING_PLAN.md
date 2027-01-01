@@ -12,7 +12,7 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Greedy Zapformer decoder and TDT/RNN-T joiner | src/model.rs | Native greedy Zapformer and Zipformer2, selected-language vocabulary filtering, TDT/RNN-T and optional LSTM. Real Persian and tr-az models tested. EOU probability head, beam/context and integrated segmentation implemented; file and live event parity measured on Persian fixture |
 | Zapformer encoder | src/zapformer.rs | Native scalar encoder, exact Persian full-context and causal attention outputs on fixture |
 | Zipformer2 encoder | src/model.rs: encoder | Native scalar full and cached-streaming encoder; tested Turkish/Azerbaijani model |
-| Context phrase bias | src/context.rs | Native BPE graph and bias/refund implemented, unit tests pass; end-to-end biased speech comparison pending |
+| Context phrase bias | src/context.rs | Native BPE graph and bias/refund implemented, unit tests pass and actual English context-biased file beam=4 parity verified |
 | Unicode word extraction, timed units, text normalization | src/text.rs | Native Unicode 18 C++ tables; timed words, Chinese/Khmer units, capitalization, quotes, spans and text rules; smoke tested, extensive language parity corpus pending |
 | Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Bounded raw streaming tokens for both architectures tested against upstream; native incremental 40ms VAD flags and pause compression implemented. Native high-level file and session orchestration implemented. 27 push/finish calls and six live events match exactly on Persian fixture; earlier timing mismatch traced to reference harness sequencing |
 | Paragraph model and punctuation | src/tinypar.rs | Native TPAR4 model, features, transformer, full and incremental formatting integrated; English/Persian probabilities and break sequence match reference, long-audio Replace parity pending |
@@ -62,3 +62,15 @@ The parity fixture audio and large model files are kept outside Git. The native 
 - TinyLID corrected exact scalar attention, softmax order, logarithm: 79/79 probabilities match upstream C ABI at nine-digit output precision, maximum deviation 0.0 on Persian clip.
 
 - Final native Persian live test: 27 push/finish calls, all six events and timestamps match the upstream C ABI after explicitly sequencing Finish/Push in the reference CLI (the earlier test inadvertently decoded 61 rather than 59 frames). TinyLID fast and exact modes both matched all 79 float outputs with zero deviation at nine-digit print precision.
+
+- English actual synthetic audio (SAPI, local only) compared against upstream raw greedy on en-fa (35 exact tokens, max logp difference 6.9e-6) and en-ru-uk (36 exact tokens, 1.716e-5). Context-biased English beam=4 file path matched all 15 timed words and one output piece.
+
+## Remaining acceptance work
+
+- Mobile/ARM64, Linux, macOS and WebAssembly compilation/runtime validation: CI jobs are prepared, but Windows x64 only is locally verified. Android NDK and iOS SDK were unavailable; no phone installation or unrelated device changes.
+- Legacy TZF1–6 and Silero VAD v5 were implemented from the documented formats but not individually tested with official archived artifacts.
+- Long-running/large file and session corpus, actual paragraph Replace event end-to-end on lengthy speech, varied noise and microphone conditions, and broader same-language WER are still unverified.
+- Performance is acceptable for desktop experiments, not yet certified for mobile. Native thread pool and packed SSE2/NEON integer kernels are implemented; optimized AVX2/AVX512, ARM dotprod/i8mm, dynamic quantized attention, platform CPU affinity/wake tuning and reusable scratch pools are not identical to the Rust implementation.
+- Do not claim full production equivalence across all architectures and all audio simply from the above fixture-level parity.
+
+- Final fresh native-only build: 10/10 CTest passed. Optimized Persian 2.32-second fixture: one worker 1.972s, four workers 0.620s, raw streaming including flush 4.981s. Static archive 5,025,792 bytes vs Rust oracle archive 18,462,932 bytes; model artifacts are separate and archive sizes are not app sizes.
