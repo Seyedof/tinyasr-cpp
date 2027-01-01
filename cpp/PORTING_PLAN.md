@@ -1,0 +1,39 @@
+# Native C++20 migration plan
+
+Goal: no Rust/Python dependency, no external inference runtime; logically identical to upstream TinyASR v10 including model compatibility, language-specific output, timestamps, event formats, streaming and file transcription, LID, context, and optional paragraphing. Preserve CPU and memory characteristics; all must be verified before declaring one-to-one parity.
+
+| Module | Source | Status |
+|---|---|---|
+| Filterbank (Kaldi log-mel, reflect padding, FFT) | src/fbank.rs | Native C++ implemented and compared to actual Rust output |
+| ONNX protobuf Tensor initializers/subgraphs | src/onnx.rs | Native C++ implemented; exercised with real Silero model and malformed input |
+| Silero VAD v5/v6 state, STFT, convolution, LSTM | src/vad.rs | Native scalar C++ implemented; tested v6 model as described below; v5 not separately tested |
+| TZF1–TZF7 container reader and integer codes/FP16 storage | src/model.rs: weight section | Native C++ implemented; real Persian TZF7 + corruption tests; older models not separately exercised |
+| CPU kernels, int4/int8 GEMM and SIMD | src/kernels.rs | Pending; VAD has its own scalar float GEMM as interim |
+| Weight binding and Zipformer2 transducer/beam search | src/model.rs | Pending |
+| Zapformer transducer | src/zapformer.rs | Pending |
+| Context phrase bias | src/context.rs | Pending |
+| Unicode word extraction, timed units, text normalization | src/text.rs | Pending |
+| Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Pending |
+| Paragraph model and punctuation | src/tinypar.rs | Pending |
+| Language ID and VAD-based language selection | src/lid | Pending |
+| Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Pending |
+| Complete native public C/C++ API, mobile/desktop CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | Pending; optional reference adapter exists |
+| Android/iOS/Windows/Linux/macOS cross-target verification, WASM | Upstream web and integration docs | Pending; Windows x64 tested only |
+
+## Acceptance gates
+
+1. Freeze the exact upstream commit and model artifact hashes; build Rust only as a reference in regression tests.
+2. For every native module, compare numerical outputs (record tolerances; investigate outliers) and malformed file behavior, using representative multilingual models.
+3. Compare exact transcript text, timestamp sequence, join flags, event ordering, punctuation, low-CPU behavior, context and LID on the same audio/model data. Include Persian, Latin, right-to-left and unspaced languages, silent/noisy audio, very long recordings, and multilingual model variants.
+4. Ensure the native library is linked without Rust symbols. Add mobile and desktop native tests, memory/size/performance benchmarks (including quantized CPU kernels), fuzz malformed files, and verify thread-safety/lifetime. Expose C ABI for mobile and C++ RAII client interface once the native recognition path is in place.
+5. Once all gates pass, retire the optional adapter as the application inference path. Keep Rust only as a test oracle. No replacement of any existing production integration until then.
+
+## Initial test run (Windows x64, MSVC 19.43)
+
+- Native-only C++ smoke suite: Fbank, malformed ONNX, TZF truncated and real file/memory parity.
+- Synthetic 2s audio (32,000 float samples): Fbank 16,000 values, max absolute error 0; stateful Silero VAD 62 chunks, max absolute error 0.00000629947 against upstream.
+- Real licensed Persian clip, 37,151 samples: Fbank 18,560 values, max absolute error 0; stateful Silero VAD 72 chunks, max absolute error 0.0000284314 against upstream.
+- Real Persian model: 570 tensor metadata and representative values, all 1,056 vocabulary pieces, 43 integer settings, 3 text settings. Native disk reader, memory reader and independent format oracle digest all match `c4df92d9ea5b9b80`.
+- Optional upstream-backed adapter produced the same file and streaming JSON as direct C API with Persian speech. Output: `سلام.` with timestamps 0.68–0.88s. This demonstrates the adapter, NOT pure C++ transcription.
+
+The parity fixture audio and large model files are kept outside Git. The native build itself requires only a C++20 compiler. CI configuration is manual dispatch; repository Actions disabled while GitHub quota is constrained.

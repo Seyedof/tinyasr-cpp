@@ -1,0 +1,18 @@
+name: C++ native migration
+on:
+  workflow_dispatch:
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            cpp
+            include
+      - run: cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build cpp/build --config Release
+      - run: ctest --test-dir cpp/build -C Release --output-on-failure

@@ -1,3 +1,5 @@
+> **C++ native migration fork:** See [cpp/README.md](cpp/README.md) and [migration status](cpp/PORTING_PLAN.md). Native recognizer is in progress; upstream Rust remains intact.
+
 # tinyasr
 
 **tinyasr** is a lightweight speech recognition library and collection of quantized INT4 Zipformer models bringing competitive, multilingual ASR accuracy at a tiny download size (~30–38 MiB per model) for 75 languages to every device — mobile, desktop, and browser (WebAssembly).
