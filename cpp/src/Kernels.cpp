@@ -2,6 +2,7 @@
 // Portable arithmetic for upstream src/kernels.rs (82df8aa).
 #include "tinyasr/Kernels.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -86,7 +87,10 @@ std::vector<float> Linear::Apply(std::span<const float> a,std::size_t rows,Preci
             for(std::size_t c=0;c<ng;++c){
                 std::int64_t dHi=0,dLo=0;
                 for(std::size_t p=c*g;p<(c+1)*g;++p){
-                    const int w=static_cast<int>(q->Code(j,p))*codeFactor;
+                    const auto codeIndex=j*k+p;
+                    const unsigned byte=q->codes[q->bits==4?codeIndex/2:codeIndex];
+                    const int code=q->bits==4?static_cast<int>((byte>>(4*(codeIndex%2)))&15)-8:static_cast<int>(std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(byte)));
+                    const int w=code*codeFactor;
                     dHi+=hi[p]*w;if(wide){dLo+=lo[p]*w;}
                 }
                 const auto sw=q->Scale(j,c*g)/static_cast<float>(codeFactor);

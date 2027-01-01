@@ -2,7 +2,7 @@
 
 This fork deliberately preserves upstream `dkaraush/tinyasr` and Apache-2.0 licensing, pinned for this migration to `82df8aaa266baacd80f54f80459028dd24e55b31` (TinyASR API v10).
 
-**Status: partial native port.** The pure C++ library currently implements the model container, audio filterbank, ONNX weight extraction, Silero VAD and scalar float/int4/int8 linear kernels. It does **not** yet implement the full recognizer, language ID, paragraph formatting or streaming transcription in C++. Do not substitute it for the full Rust engine in a production application.
+**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zapformer encoder and single-language full-context greedy recognizer. It successfully transcribes the Persian fixture natively with exact upstream token IDs/frame positions. It does **not** yet implement the complete file/session behavior, beam search, multilingual model selection, Zipformer2, language ID, end-of-turn head or paragraph formatting. Do not substitute it for the full Rust engine in a production application.
 
 The optional C++ reference adapter and CLI link the Rust upstream library only to make API/lifetime integration and golden-output tests practical. It is NOT the requested pure C++ engine and is OFF by default.
 
@@ -39,6 +39,14 @@ auto probability = vad.Predict(state, next512Samples);
 
 `pcm` is a span of mono 16 kHz float32 samples normalized to [-1, 1]. `next512Samples` is a fixed-size span of 512 floats. TZF weights are loaded lazily with `Take()` from a file; the raw quantized codes and scales are kept separate, or explicitly converted to floats. Model metadata and vocabulary use UTF-8. Models are not repackaged or uploaded here: see upstream for downloads and licenses.
 
+## Native experimental transcription CLI
+
+```sh
+tinyasr_native_cli fa.tzf sample.f32
+```
+
+This is an actual C++-only Zapformer (arch=1) raw greedy recognizer, no Rust linkage. It accepts single-language TZF Zapformer models and outputs token IDs, encoder emission frames, log probabilities and raw joined text. Currently no VAD segmentation inside this CLI; feed short clips. Native consumer API: `#include <tinyasr/ZapRecognizer.h>`, `auto recognizer = TinyASR::ZapRecognizer::Load("fa.tzf");`, then `auto tokens = recognizer.Recognize(pcm);` and `recognizer.JoinPieces(tokens)`. The model itself is not downloaded automatically.
+
 ## Reproducible parity
 
 See [PORTING_PLAN.md](PORTING_PLAN.md) for tested scope and acceptance criteria.
@@ -65,8 +73,8 @@ tinyasr_oracle_tests fa.tzf silero_vad.onnx fa sample.f32
 tinyasr_oracle_cli fa.tzf silero_vad.onnx fa sample.f32
 ```
 
-Executables are within the CMake build directory (under `Release` for multi-config generators). The independent TZF test compares every tensor's name, shape, three representative dequantized values, all model settings and all vocabulary pieces, and checks truncation rejection. For the integer kernel test, copy `cpp/tests/kernel_oracle.rs` to `examples/cpp_kernel_oracle.rs`, run `cargo run --release --example cpp_kernel_oracle -- kernel-ref.f32` with `TINYASR_INT8=scalar`, then `tinyasr_kernel_tests kernel-ref.f32`. The reference adapter test compares file and streaming JSON byte for byte with the original C ABI, not with a completed C++ recognition engine.
+Executables are within the CMake build directory (under `Release` for multi-config generators). The independent TZF test compares every tensor's name, shape, three representative dequantized values, all model settings and all vocabulary pieces, and checks truncation rejection. For the integer kernel test, copy `cpp/tests/kernel_oracle.rs` to `examples/cpp_kernel_oracle.rs`, run `cargo run --release --example cpp_kernel_oracle -- kernel-ref.f32` with `TINYASR_INT8=scalar`, then `tinyasr_kernel_tests kernel-ref.f32`. Use `python cpp/tests/zap_oracle.py fa.tzf sample-fbank.f32 zap-ref.f32 232 0 0` to generate actual upstream encoder output for 232 frames, then `tinyasr_zap_tests fa.tzf sample-fbank.f32 zap-ref.f32 232 0 0`. Parameters 16 and 128 instead of 0,0 verify chunk masking. For raw greedy token comparison use `python cpp/tests/greedy_parity.py <path-to-native-cli> fa.tzf sample.f32`. The reference adapter test compares file and streaming JSON byte for byte with the original C ABI, not with a completed C++ recognition engine.
 
 ## Licensing
 
-New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-Ø³Ù„Ø§Ù….ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.
+New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-Ã˜Â³Ã™â€žÃ˜Â§Ã™â€¦.ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.
