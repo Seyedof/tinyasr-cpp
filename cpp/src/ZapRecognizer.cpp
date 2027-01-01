@@ -301,7 +301,12 @@ ZapRecognizer::ZapRecognizer(ZapRecognizer&&) noexcept=default;
 ZapRecognizer& ZapRecognizer::operator=(ZapRecognizer&&) noexcept=default;
 ZapRecognizer::~ZapRecognizer()=default;
 ZapRecognizer ZapRecognizer::Load(const std::filesystem::path& path,const std::string& requested){
-    auto w=Tzf::ParseFile(path);
+    return LoadWeights(Tzf::ParseFile(path),requested);
+}
+ZapRecognizer ZapRecognizer::Parse(std::span<const std::uint8_t> bytes,const std::string& requested){return LoadWeights(Tzf::Parse(bytes),requested);}
+std::vector<std::string> ZapRecognizer::ModelLanguages(Tzf& w){return Languages(w,w.Setting("n_langs",1,256)).first;}
+std::uint32_t ZapRecognizer::ChunkMs()const noexcept{return static_cast<std::uint32_t>(m_impl->chunk*20);}
+ZapRecognizer ZapRecognizer::LoadWeights(Tzf w,const std::string& requested){
     const auto n=w.Setting("n_langs",1,256);auto [codes,own]=Languages(w,n);const auto lang=SelectLanguage(codes,requested);
     const bool zap=(w.Config().contains("arch")&&w.Config().at("arch")==1)||(w.Text().contains("arch")&&w.Text().at("arch")=="zapformer");
     Encoder enc=zap?Encoder(ZapEncoder::Load(w)):Encoder(ZipEncoder::Load(w));

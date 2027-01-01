@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 namespace TinyASR {
+class Tzf;
 class ZapStream;
 class FileTranscription;
 class LiveSession;
@@ -20,6 +21,9 @@ struct SessionOptions;
 class ZapRecognizer {
 public:
     static ZapRecognizer Load(const std::filesystem::path& model,const std::string& language = {});
+    static ZapRecognizer Parse(std::span<const std::uint8_t> model,const std::string& language={});
+    static std::vector<std::string> ModelLanguages(Tzf& model);
+    std::uint32_t ChunkMs()const noexcept;
     ZapRecognizer(ZapRecognizer&&) noexcept;
     ZapRecognizer& operator=(ZapRecognizer&&) noexcept;
     ~ZapRecognizer();
@@ -33,6 +37,7 @@ public:
     std::optional<float> EndOfTurn(std::span<const float> pcm) const;
     LiveSession StartSession(std::span<const std::uint8_t> vadModel,const SessionOptions& options) const;
 private:
+    static ZapRecognizer LoadWeights(Tzf model,const std::string& language);
     struct Impl;
     explicit ZapRecognizer(std::shared_ptr<Impl> impl);
     std::shared_ptr<Impl> m_impl;

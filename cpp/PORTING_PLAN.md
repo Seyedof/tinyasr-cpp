@@ -18,7 +18,7 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Paragraph model and punctuation | src/tinypar.rs | Pending |
 | Language ID and VAD-based language selection | src/lid | Native TLID v1, fast/exact prediction, VAD ranges, resampling and language restrictions implemented; fast-mode Persian fixture top five matches, maximum probability deviation 0.0032073; further numerical and exact-mode parity pending |
 | Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Pending |
-| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, full upstream ABI and LID pending; optional reference adapter exists |
+| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, native C ABI symbols exported, serial behavior and LID available; TinyPar and thread callbacks pending; optional reference adapter exists |
 | Android/iOS/Windows/Linux/macOS cross-target verification, WASM | Upstream web and integration docs | Pending; Windows x64 tested only |
 
 ## Acceptance gates
@@ -50,3 +50,5 @@ The parity fixture audio and large model files are kept outside Git. The native 
 - C++ file transcription: Persian single-utterance beam 1 / beam 4 and two-utterance beam 4, plus Azerbaijani beam 4, matched upstream timed words on the available fixtures.
 - Native live session comparison on the Persian clip reproduced the commit text but observed an 80ms timestamp mismatch (native 0.68–0.88s, Rust 0.76–0.96s). Full event-level parity is not yet established.
 - C++ context graph unit tests added.
+
+- Native C ABI smoke tests verify null objects, corrupted data, strict language requirements and lifetime. Real Persian model/file output after freeing model handle: same text and 0.68–0.88 seconds. C ABI threading switches remain no-op; TinyPar setters reject unsupported use instead of pretending to work. Native C++ only build 8/8 smoke tests passed.

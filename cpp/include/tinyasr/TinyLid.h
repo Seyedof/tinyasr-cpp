@@ -17,6 +17,8 @@ public:
     std::vector<float> PredictResampled(std::span<const float> audio,unsigned rate,LidMode mode=LidMode::Fast)const;
     std::vector<float> Restrict(std::span<const float> probs,std::span<const std::string> allowed)const;
     std::optional<std::pair<std::string,float>> Detect(std::span<const float> audio,std::span<const std::string> candidates={})const;
+    std::vector<float> LogMel30s(std::span<const float> audio)const;
+    std::size_t MelBins()const noexcept;
     void SetVad(std::span<const std::uint8_t> model);
     std::optional<std::vector<std::pair<std::size_t,std::size_t>>> SpeechRanges(std::span<const float> audio)const;
     static std::vector<float> Resample(std::span<const float> input,unsigned from,unsigned to);

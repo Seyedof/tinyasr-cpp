@@ -150,6 +150,8 @@ F TinyLid::Restrict(std::span<const float> p,std::span<const std::string> allowe
     F out(p.size());for(std::size_t i=0;i<n;++i){if(ok[i]||other==i){out[i]+=p[i];continue;}std::optional<std::size_t> j;for(auto s:m_impl->sisters[i]){if(s<n&&ok[s]&&(!j||p[s]>=p[*j])){j=s;}}if(!j){j=other;}if(j){out[*j]+=p[i];}}
     auto sum=std::accumulate(out.begin(),out.end(),0.0F);if(sum>0){for(auto& f:out){f/=sum;}}return out;
 }
+std::size_t TinyLid::MelBins()const noexcept{return m_impl->mels;}
+F TinyLid::LogMel30s(std::span<const float> a)const{F x(MAX);std::copy_n(a.begin(),std::min(a.size(),MAX),x.begin());auto mel=m_impl->LogMel(x);F out(mel.size());for(std::size_t i=0;i<MAX/HOP;++i){for(std::size_t j=0;j<m_impl->mels;++j){out[j*(MAX/HOP)+i]=mel[i*m_impl->mels+j];}}return out;}
 void TinyLid::SetVad(std::span<const std::uint8_t> bytes){m_impl->vad=Vad::FromOnnx(bytes);}
 std::optional<std::vector<std::pair<std::size_t,std::size_t>>> TinyLid::SpeechRanges(std::span<const float> a)const{
     if(!m_impl->vad){return{};}std::vector<std::pair<std::size_t,std::size_t>> ranges,out;VadState st;std::optional<std::size_t> start,quiet;std::size_t end=0;
