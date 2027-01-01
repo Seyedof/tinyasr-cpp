@@ -58,8 +58,9 @@ struct Reader{
     }
 };
 float Exp(float x){const float t=std::clamp(x*std::numbers::log2e_v<float>,-126.0F,126.0F),i=std::floor(t),f=t-i;return std::bit_cast<float>(static_cast<std::uint32_t>(i+127)<<23)*(1+f*(0.6931472F+f*(0.2402265F+f*(0.05550411F+f*(0.009618129F+f*0.001333355F)))));}
+float Ln(float x){const auto b=std::bit_cast<std::uint32_t>(x);const auto e=std::bit_cast<std::int32_t>(b-0x3f3504f3U)>>23;const float m=std::bit_cast<float>(b-(static_cast<std::uint32_t>(e)<<23));const float z=(m-1)/(m+1),zz=z*z,p=2+zz*(0.6666667F+zz*(0.4F+zz*(0.2857143F+zz*(0.2222222F+zz*0.1818182F))));return static_cast<float>(e)*std::numbers::ln2_v<float>+z*p;}
 float Dot(std::span<const float> a,std::span<const float> b){float v[8]{};std::size_t j=0;for(;j+8<=a.size();j+=8){for(std::size_t i=0;i<8;++i){v[i]+=a[j+i]*b[j+i];}}float tail=0;for(;j<a.size();++j){tail+=a[j]*b[j];}return std::accumulate(std::begin(v),std::end(v),0.0F)+tail;}
-void Soft(std::span<float> x){const auto m=*std::max_element(x.begin(),x.end());float s=0;for(auto& v:x){v=Exp(v-m);s+=v;}for(auto& v:x){v/=s;}}
+void Soft(std::span<float> x){const auto m=*std::max_element(x.begin(),x.end());float sums[8]{};for(std::size_t i=0;i<x.size();++i){x[i]=Exp(x[i]-m);sums[i%8]+=x[i];}const float inv=1/std::accumulate(std::begin(sums),std::end(sums),0.F);for(auto& v:x){v*=inv;}}
 void Gelu(F& x){for(auto& v:x){const float z=v*0.7071067811865475F,t=1/(1+0.3275911F*std::abs(z));const float poly=t*(0.2548296F+t*(-0.28449674F+t*(1.4214137F+t*(-1.453152F+t*1.0614054F))));const float e=1-poly*Exp(-z*z);v=0.5F*v*(1+(z<0?-e:e));}}
 struct Norm{F w,b;void Apply(F& x)const{const auto d=w.size();for(std::size_t at=0;at<x.size();at+=d){auto r=std::span<float>(x).subspan(at,d);const float mean=std::accumulate(r.begin(),r.end(),0.0F)*(1/static_cast<float>(d));float var=0;for(auto v:r){var+=(v-mean)*(v-mean);}const float inv=1/std::sqrt(var*(1/static_cast<float>(d))+1e-5F);for(std::size_t i=0;i<d;++i){r[i]=(r[i]-mean)*inv*w[i]+b[i];}}}};
 struct Layer{Norm ln1;Linear qkv,o;Norm ln2;Linear fc1,fc2;};
@@ -108,7 +109,7 @@ struct TinyLid::Impl{
         const auto frames=a.size()/HOP;F power(frames*BINS),win(FFT);const auto last=static_cast<std::int64_t>(a.size()-1);
         for(std::size_t t=0;t<frames;++t){for(std::size_t j=0;j<FFT;++j){auto i=static_cast<std::int64_t>(t*HOP+j)-static_cast<std::int64_t>(FFT/2);if(i<0){i=-i;}if(i>last){i=2*last-i;}win[j]=a[static_cast<std::size_t>(std::clamp<std::int64_t>(i,0,last))];}
             Power(win,std::span<float>(power).subspan(t*BINS,BINS));}
-        auto x=mel.Apply(power,frames);float max=-std::numeric_limits<float>::max();for(auto& v:x){v=std::log(std::max(v,1e-10F))*std::numbers::log10e_v<float>;max=std::max(max,v);}for(auto& v:x){v=(std::max(v,max-8)+4)/4;}return x;
+        auto x=mel.Apply(power,frames);float max=-std::numeric_limits<float>::max();for(auto& v:x){v=Ln(std::max(v,1e-10F))*std::numbers::log10e_v<float>;max=std::max(max,v);}for(auto& v:x){v=(std::max(v,max-8)+4)/4;}return x;
     }
     F Classify(const F& x,std::size_t frames,std::size_t valid)const{
         auto h=conv1.Apply(Col(x,frames,mels,frames,1),frames);Gelu(h);const auto t=frames/2;
@@ -116,7 +117,7 @@ struct TinyLid::Impl{
         for(std::size_t layer=0;layer<layers.size();++layer){const auto& l=layers[layer];const auto rows=layer+1==layers.size()?valid:t,dh=d/heads;
             h=a;l.ln1.Apply(h);auto qkv=l.qkv.Apply(h,t);F ctx(rows*d),scores(t);
             for(std::size_t hd=0;hd<heads;++hd){const auto j0=hd*dh;for(std::size_t i=0;i<rows;++i){auto q=std::span<const float>(qkv).subspan(i*3*d+j0,dh);
-                for(std::size_t j=0;j<t;++j){scores[j]=Dot(q,std::span<const float>(qkv).subspan(j*3*d+d+j0,dh));}Soft(scores);
+                for(std::size_t j=0;j<t;++j){float dot=0;auto key=std::span<const float>(qkv).subspan(j*3*d+d+j0,dh);for(std::size_t k=0;k<dh;++k){dot+=q[k]*key[k];}scores[j]=dot;}Soft(scores);
                 for(std::size_t j=0;j<t;++j){for(std::size_t k=0;k<dh;++k){ctx[i*d+j0+k]+=scores[j]*qkv[j*3*d+2*d+j0+k];}}}}
             auto o=l.o.Apply(ctx,rows);a.resize(rows*d);for(std::size_t i=0;i<a.size();++i){a[i]+=o[i];}
             h=a;l.ln2.Apply(h);auto f=l.fc1.Apply(h,rows);Gelu(f);o=l.fc2.Apply(f,rows);for(std::size_t i=0;i<a.size();++i){a[i]+=o[i];}

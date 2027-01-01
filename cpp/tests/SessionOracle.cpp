@@ -12,6 +12,8 @@ int main(int argc,char** argv){
         std::array<float,1600> data;
         while(input){input.read(reinterpret_cast<char*>(data.data()),sizeof(data));auto n=input.gcount();
             if(n){std::cout<<session.Push(std::span<const float>(data.data(),static_cast<std::size_t>(n)/sizeof(float)))<<'\n';}}
-        std::cout<<session.Finish()<<'\n'<<session.Finish()<<'\n'<<session.Push(data)<<'\n';
+        const auto first=session.Finish();std::cout<<first<<'\n';
+        const auto again=session.Finish();std::cout<<again<<'\n';
+        const auto after=session.Push(data);std::cout<<after<<'\n';
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

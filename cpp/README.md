@@ -2,7 +2,7 @@
 
 This fork deliberately preserves upstream `dkaraush/tinyasr` and Apache-2.0 licensing, pinned for this migration to `82df8aaa266baacd80f54f80459028dd24e55b31` (TinyASR API v10).
 
-**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, native scalar/SSE2/NEON linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It includes native file transcription, live sessions, end-of-turn head, beam search and context bias. Live session timestamps still differ on an observed fixture; native TinyLID fast-mode prediction now matches the top five languages on one fixture; exact full numerical parity and platform tuning are pending. The native upstream C ABI includes thread-pool and host parallel-for controls. All 39 non-WASM symbols are exported. Do not substitute it for the full Rust engine in a production application.
+**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, native scalar/SSE2/NEON linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It includes native file transcription, live sessions, end-of-turn head, beam search and context bias. Native live event lifecycle and timestamp parity verified on the Persian fixture; native TinyLID fast and exact predictions match all 79 probabilities exactly on one fixture; exact full numerical parity and platform tuning are pending. The native upstream C ABI includes thread-pool and host parallel-for controls. All 39 non-WASM symbols are exported. Do not substitute it for the full Rust engine in a production application.
 
 The optional C++ reference adapter and CLI link the Rust upstream library only to make API/lifetime integration and golden-output tests practical. It is NOT the requested pure C++ engine and is OFF by default.
 
@@ -81,7 +81,7 @@ New C++ translations and test code use Apache-2.0 (see upstream LICENSE); transl
 
 ## Native language identification (TinyLID)
 
-Load the official uncompressed TLID v1 model via TinyLid::Load. Predict returns all language probabilities in Languages order. PredictResampled, Restrict, Detect, SetVad and SpeechRanges are available. The scalar fast-mode Persian sample matches the upstream top five languages; maximum probability deviation 0.0032073. Exact mode, other language fixtures and mobile throughput are not yet verified. The native LID executable and optional oracle executable accept the same model and 16 kHz float32 PCM file.
+Load the official uncompressed TLID v1 model via TinyLid::Load. Predict returns all language probabilities in Languages order. PredictResampled, Restrict, Detect, SetVad and SpeechRanges are available. The scalar fast-mode Persian sample matches the upstream top five languages; maximum probability deviation 0.0 at nine-digit output precision. Fast and exact mode have verified numerical parity on the Persian fixture. Other language fixtures and mobile throughput are not yet verified. The native LID executable and optional oracle executable accept the same model and 16 kHz float32 PCM file.
 
 Install with cmake --install cpp/build --config Release --prefix /your/prefix, then find_package(TinyASR CONFIG REQUIRED) and target_link_libraries(my_app PRIVATE TinyASR::Native).
 
@@ -98,3 +98,7 @@ TinyPar::Load / Parse loads the official TPAR4 model. Predict and FormatAll are 
 Executor uses a bounded, lazy worker pool (or a host callback), independent rows, and a serial fallback on overlapping calls. Native C ABI thread setters are connected. The packed int4/int8 dot kernel has SSE2 (Windows x64 tested) and NEON (ARM64 untested) implementations plus portable fallback. Four-worker Persian raw output was byte-identical to serial, and optimized inference on AliLaptop was 0.88s for 2.32s audio, excluding load. Exact hardware tuning is not yet equivalent to upstream.
 
 The manual-only CI definition contains Windows, Linux, macOS, Android ARM64 and iOS ARM64 compile jobs. Android NDK/iOS SDK were not available on the Windows laptop, so mobile builds and runtime are unverified. GitHub Actions remains disabled at repository level.
+
+## Official model pack coverage
+
+Every model listed in the pinned upstream manifest (37 TZF packs, all 94 listed codes plus four model aliases) passed loading, shared language selection and actual native inference smoke with the same licensed Persian clip. This is compatibility, not a claim of transcription accuracy for unrelated languages. SHA-256 values and results are recorded in tests/MODEL_MATRIX.json. Reproduce with tests/pack_matrix.py --download and optional --pcm.

@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cmath>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -25,19 +27,20 @@ using namespace TinyASR;
 using Bytes=std::vector<std::uint8_t>;
 using Src=std::variant<Bytes,std::filesystem::path>;
 std::string Str(const char* s){return s?s:"";}
+std::string Trim(std::string s){while(!s.empty()&&std::isspace(static_cast<unsigned char>(s.front()))){s.erase(s.begin());}while(!s.empty()&&std::isspace(static_cast<unsigned char>(s.back()))){s.pop_back();}return s;}
 void Err(char* o,size_t n,std::string_view s){if(o&&n){auto l=std::min(n-1,s.size());std::memcpy(o,s.data(),l);o[l]=0;}}
 Bytes Read(const char* p){if(!p){throw std::runtime_error("Missing file path");}std::ifstream f(std::filesystem::u8path(p),std::ios::binary);if(!f){throw std::runtime_error("Cannot open file");}return Bytes((std::istreambuf_iterator<char>(f)),{});}
 std::span<const float> Audio(const float* p,size_t n){return p?std::span<const float>(p,n):std::span<const float>{};}
 std::string Lower(std::string s){for(auto& c:s){if(c=='_'){c='-';}if(c>='A'&&c<='Z'){c=static_cast<char>(c-'A'+'a');}}return s;}
-std::vector<std::string> Split(const char* c){std::vector<std::string> v;auto s=Str(c);while(!s.empty()){auto j=s.find(',');if(j){v.push_back(s.substr(0,j));}if(j==std::string::npos){break;}s.erase(0,j+1);}return v;}
-void Quote(std::ostream& o,std::string_view s){o<<'"';constexpr char hex[]="0123456789abcdef";for(unsigned char c:s){if(c=='"'||c=='\\'){o<<'\\'<<static_cast<char>(c);}else if(c<32){o<<"\\u00"<<hex[c>>4]<<hex[c&15];}else{o<<static_cast<char>(c);}}o<<'"';}
-std::ostringstream Json(){std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(9);return o;}
+std::vector<std::string> Split(const char* c){std::vector<std::string> v;auto s=Str(c);while(!s.empty()){auto j=s.find(',');auto k=Trim(s.substr(0,j));if(!k.empty()){v.push_back(k);}if(j==std::string::npos){break;}s.erase(0,j+1);}return v;}
+void Quote(std::ostream& o,std::string_view s){o<<'"';constexpr char hex[]="0123456789abcdef";for(unsigned char c:s){if(c=='"'||c=='\\'){o<<'\\'<<static_cast<char>(c);}else if(c==10){o<<"\\n";}else if(c<32){o<<"\\u00"<<hex[c>>4]<<hex[c&15];}else{o<<static_cast<char>(c);}}o<<'"';}
+std::ostringstream Json(){std::ostringstream o;o.imbue(std::locale::classic());o<<std::fixed<<std::setprecision(2);return o;}
 void Words(std::ostream& o,std::span<const Text::Word> w){o<<'[';bool first=true;for(auto& a:w){if(!first){o<<',';}first=false;o<<"{\"text\":";Quote(o,a.text);o<<",\"start\":"<<a.start<<",\"end\":"<<a.end;if(a.join){o<<",\"join\":true";}o<<'}';}o<<']';}
 std::string Events(std::span<const SessionEvent> es){auto o=Json();o<<'[';bool first=true;for(auto& e:es){if(!first){o<<',';}first=false;o<<"{\"type\":";switch(e.type){
  case SessionEventType::Commit:o<<"\"commit\",\"words\":";Words(o,e.words);break;
  case SessionEventType::Replace:o<<"\"replace\",\"words\":";Words(o,e.words);break;
  case SessionEventType::Partial:o<<"\"partial\",\"open\":";Words(o,e.open);o<<",\"tail\":";Words(o,e.tail);break;
- case SessionEventType::Eou:o<<"\"eou\",\"at\":"<<e.at<<",\"p\":"<<e.probability;break;}o<<'}';}o<<']';return o.str();}
+ case SessionEventType::Eou:o<<"\"eou\",\"at\":"<<std::setprecision(2)<<e.at<<",\"p\":"<<std::setprecision(3)<<e.probability<<std::setprecision(2);break;}o<<'}';}o<<']';return o.str();}
 template<class S>void Context(S& s,const char* t,const char* d,const char* c,float score){std::array<ContextSource,3> src{{{Str(t),2.F},{Str(c),1.3F},{Str(d),1.F}}};s.SetContext(src,score);}
 }
 using namespace TinyASR;
@@ -48,7 +51,7 @@ struct tinyasr_models{
   auto tzf=std::visit([](const auto& x){if constexpr(std::is_same_v<std::decay_t<decltype(x)>,Bytes>){return Tzf::Parse(x);}else{return Tzf::ParseFile(x);}},source);
   langs=Recognizer::ModelLanguages(tzf);if(langs.empty()){throw std::runtime_error("No model languages");}chunk=Model(langs.front().c_str())->ChunkMs();if(auto bytes=std::get_if<Bytes>(&source)){Bytes empty;bytes->swap(empty);}}
  std::shared_ptr<Recognizer> Model(const char* l)const{
-  auto req=Lower(Str(l));if(req.empty()||req.find(',')!=std::string::npos){throw std::runtime_error("Exactly one language required");}
+  auto req=Lower(Trim(Str(l)));if(req.empty()||req.find(',')!=std::string::npos){throw std::runtime_error("Exactly one language required");}
   auto i=std::find_if(langs.begin(),langs.end(),[&](auto& s){return Lower(s)==req;});
   if(i==langs.end()){i=std::find_if(langs.begin(),langs.end(),[&](auto& l){auto s=Lower(l);return s.substr(0,s.find('-'))==req;});}
   if(i==langs.end()){throw std::runtime_error("Requested language is not in model");}
@@ -65,7 +68,7 @@ tinyasr_models* tinyasr_load(const uint8_t* a,size_t an,const uint8_t* v,size_t 
 tinyasr_models* tinyasr_load_file(const char* a,const char* v,char* err,size_t en){
  try{Err(err,en,"");if(!a||!v){throw std::runtime_error("Null path");}return new tinyasr_models(std::filesystem::u8path(a),Read(v));}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"Model load error");return nullptr;}}
 int tinyasr_set_para(tinyasr_models* m,const uint8_t* p,size_t n,char* err,size_t en){if(!m){return 0;}try{Err(err,en,"");if(!p){m->para.reset();}else{m->para=std::make_shared<TinyPar>(TinyPar::Parse({p,n}));}return 1;}catch(const std::exception& e){Err(err,en,e.what());return 0;}catch(...){Err(err,en,"Invalid TPAR4");return 0;}}
-int tinyasr_set_para_file(tinyasr_models* m,const char* p,char* err,size_t en){if(!m){return 0;}try{Err(err,en,"");if(!p){m->para.reset();}else{m->para=std::make_shared<TinyPar>(TinyPar::Load(std::filesystem::u8path(p)));}return 1;}catch(const std::exception& e){Err(err,en,e.what());return 0;}catch(...){Err(err,en,"Invalid TPAR4");return 0;}}
+int tinyasr_set_para_file(tinyasr_models* m,const char* p,char* err,size_t en){if(!m){return 0;}try{Err(err,en,"");if(!p||!*p){m->para.reset();}else{m->para=std::make_shared<TinyPar>(TinyPar::Load(std::filesystem::u8path(p)));}return 1;}catch(const std::exception& e){Err(err,en,e.what());return 0;}catch(...){Err(err,en,"Invalid TPAR4");return 0;}}
 void tinyasr_free(tinyasr_models* m){delete m;}
 uint32_t tinyasr_chunk_ms(const tinyasr_models* m){return m?m->chunk:0;}
 uint32_t tinyasr_lang_count(const tinyasr_models* m){return m?static_cast<uint32_t>(m->langs.size()):0;}
@@ -102,7 +105,7 @@ int32_t tinylid_detect(const TinylidModel* m,const float* a,size_t n,const char*
 int32_t tinylid_restrict(const TinylidModel* m,const float* p,const char* langs,float* out){if(!m||!p||!out){return -1;}try{auto a=m->value.Restrict({p,m->value.Languages().size()},Split(langs));std::copy(a.begin(),a.end(),out);return 0;}catch(...){return -1;}}
 int32_t tinylid_set_vad(TinylidModel* m,const uint8_t* v,size_t n){if(!m||!v){return -1;}try{m->value.SetVad({v,n});return 0;}catch(...){return -1;}}
 int64_t tinylid_speech(const TinylidModel* m,const float* a,size_t n,float* out){if(!m||!a||!out){return -1;}try{auto ranges=m->value.SpeechRanges({a,n});if(!ranges){return -1;}std::size_t at=0;for(auto [s,e]:*ranges){std::memmove(out+at,a+s,(e-s)*sizeof(float));at+=e-s;}return static_cast<int64_t>(at);}catch(...){return -1;}}
-int32_t tinylid_log_mel(const TinylidModel* m,const float* a,size_t n,uint32_t r,float* out){if(!m||!a||!out||r<1000||r>768000||m->value.MelBins()!=80){return -1;}try{auto in=std::span<const float>(a,std::min<std::size_t>(n,30ULL*r+1024));auto resized=TinyLid::Resample(in,r,16000);auto mel=m->value.LogMel30s(resized);std::copy(mel.begin(),mel.end(),out);return 0;}catch(...){return -1;}}
+int32_t tinylid_log_mel(const TinylidModel* m,const float* a,size_t n,uint32_t r,float* out){if(!m||!a||!out||r<1000||r>768000){return -1;}try{auto in=std::span<const float>(a,std::min<std::size_t>(n,30ULL*r+1024));auto resized=TinyLid::Resample(in,r,16000);auto mel=m->value.LogMel30s(resized);std::copy(mel.begin(),mel.end(),out);return 0;}catch(...){return -1;}}
 #ifdef __wasm__
 uint8_t* tinylid_alloc(size_t len){return static_cast<uint8_t*>(std::malloc(len));}
 void tinylid_dealloc(uint8_t* p,size_t){std::free(p);}

@@ -19,11 +19,11 @@ std::string Quote(const std::string& text){
     return out+'"';
 }
 int main(int argc,char** argv){
-    if(argc!=5&&argc!=6){std::cerr<<"Usage: tinyasr_file_cli model.tzf silero_vad.onnx language mono16k.f32 [beam]\n";return 2;}
+    if(argc<5||argc>7){std::cerr<<"Usage: tinyasr_file_cli model.tzf silero_vad.onnx language mono16k.f32 [beam] [context-title]\n";return 2;}
     try{
         auto model=TinyASR::Recognizer::Load(argv[1],argv[3]);if(const auto* t=std::getenv("TINYASR_NATIVE_THREADS")){model.SetExecutor(std::make_shared<TinyASR::Executor>(std::stoul(t)));}std::ifstream vad(argv[2],std::ios::binary);
         if(!vad){throw std::runtime_error("Cannot read VAD model");}std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(vad)),{});
-        auto file=model.StartFile(bytes,argc==6?std::stoul(argv[5]):4);std::ifstream pcm(argv[4],std::ios::binary);if(!pcm){throw std::runtime_error("Cannot read PCM");}
+        auto file=model.StartFile(bytes,argc>=6?std::stoul(argv[5]):4);if(argc==7){std::array<TinyASR::ContextSource,1> sources{{{argv[6],2.0F}}};file.SetContext(sources); }std::ifstream pcm(argv[4],std::ios::binary);if(!pcm){throw std::runtime_error("Cannot read PCM");}
         auto drain=[&](){while(auto piece=file.Next()){
             std::cout<<'[';bool first=true;
             for(const auto& word:*piece){if(!first){std::cout<<',';}first=false;

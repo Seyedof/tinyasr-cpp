@@ -18,7 +18,7 @@ def load(entry):
     out=subprocess.run(cmd,capture_output=True,text=True,encoding="utf-8")
     langs=[x.split()[0] for x in out.stdout.splitlines() if x.strip()]
     expected=entry["languages"]
-    passed=out.returncode==0 and all(l in langs for l in expected)
+    passed=out.returncode==0 and all(l.lower().replace("_","-") in {v.lower().replace("_","-") for v in langs} for l in expected)
     return {"model":name,"status":"pass" if passed else "fail","expected":expected,"loaded":langs,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"error":out.stderr.strip()}
 # Parallel downloads/metadata loading are bounded. With audio, keep one inference at a time.
 with concurrent.futures.ThreadPoolExecutor(max_workers=1 if a.pcm else 4) as ex:
