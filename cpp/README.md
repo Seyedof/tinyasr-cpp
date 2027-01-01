@@ -2,7 +2,7 @@
 
 This fork deliberately preserves upstream `dkaraush/tinyasr` and Apache-2.0 licensing, pinned for this migration to `82df8aaa266baacd80f54f80459028dd24e55b31` (TinyASR API v10).
 
-**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It includes native file transcription, live sessions, end-of-turn head, beam search and context bias. Live session timestamps still differ on an observed fixture; language ID, paragraph formatting, native upstream C ABI and SIMD optimization are pending. Do not substitute it for the full Rust engine in a production application.
+**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It includes native file transcription, live sessions, end-of-turn head, beam search and context bias. Live session timestamps still differ on an observed fixture; native TinyLID fast-mode prediction now matches the top five languages on one fixture; exact numerical parity, paragraph formatting, native upstream C ABI and SIMD optimization are pending. Do not substitute it for the full Rust engine in a production application.
 
 The optional C++ reference adapter and CLI link the Rust upstream library only to make API/lifetime integration and golden-output tests practical. It is NOT the requested pure C++ engine and is OFF by default.
 
@@ -78,3 +78,9 @@ Executables are within the CMake build directory (under `Release` for multi-conf
 ## Licensing
 
 New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. Unicode text properties/case mapping generated from Rust Unicode 18 tables are included with `UNICODE_LICENSE.txt`, no runtime dependency. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-Ã˜Â³Ã™â€žÃ˜Â§Ã™â€¦.ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.
+
+## Native language identification (TinyLID)
+
+Load the official uncompressed TLID v1 model via TinyLid::Load. Predict returns all language probabilities in Languages order. PredictResampled, Restrict, Detect, SetVad and SpeechRanges are available. The scalar fast-mode Persian sample matches the upstream top five languages; maximum probability deviation 0.0032073. Exact mode, other language fixtures and mobile throughput are not yet verified. The native LID executable and optional oracle executable accept the same model and 16 kHz float32 PCM file.
+
+Install with cmake --install cpp/build --config Release --prefix /your/prefix, then find_package(TinyASR CONFIG REQUIRED) and target_link_libraries(my_app PRIVATE TinyASR::Native).

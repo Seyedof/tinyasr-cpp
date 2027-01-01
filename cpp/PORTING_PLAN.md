@@ -16,7 +16,7 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Unicode word extraction, timed units, text normalization | src/text.rs | Native Unicode 18 C++ tables; timed words, Chinese/Khmer units, capitalization, quotes, spans and text rules; smoke tested, extensive language parity corpus pending |
 | Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Bounded raw streaming tokens for both architectures tested against upstream; native incremental 40ms VAD flags and pause compression implemented. Native high-level file and session orchestration implemented. One live timestamp mismatch observed (80 ms); event-level parity remains open |
 | Paragraph model and punctuation | src/tinypar.rs | Pending |
-| Language ID and VAD-based language selection | src/lid | Pending |
+| Language ID and VAD-based language selection | src/lid | Native TLID v1, fast/exact prediction, VAD ranges, resampling and language restrictions implemented; fast-mode Persian fixture top five matches, maximum probability deviation 0.0032073; further numerical and exact-mode parity pending |
 | Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Pending |
 | Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, full upstream ABI and LID pending; optional reference adapter exists |
 | Android/iOS/Windows/Linux/macOS cross-target verification, WASM | Upstream web and integration docs | Pending; Windows x64 tested only |
