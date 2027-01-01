@@ -62,7 +62,7 @@ template<class Permute> Linear Reorder(Tzf& w,const std::string& name,std::size_
 Linear LoadConv(Tzf& w,const std::string& name,std::size_t out,std::size_t in){
     return Reorder(w,name,out,in*9,[=](std::size_t p){return p%in*9+p/in;},false);
 }
-float SumSq(std::span<const float> x){float sum=0;for(auto v:x){sum+=v*v;}return sum;}
+float SumSq(std::span<const float> x){std::array<float,8> lanes{};for(std::size_t i=0;i<x.size();++i){lanes[i%8]+=x[i]*x[i];}float sum=0;for(auto v:lanes){sum+=v;}return sum;}
 struct RmsNorm{
     float scale,eps2;
     static RmsNorm Load(Tzf& w,const std::string& k){
@@ -211,7 +211,7 @@ struct Attention{
                     }
                     score[j]=s;max=std::max(max,s);
                 }
-                float normScore=0;for(auto& sv:score){sv=Exp(sv-max);normScore+=sv;}
+                std::array<float,8> lanes{};for(std::size_t j=0;j<score.size();++j){score[j]=Exp(score[j]-max);lanes[j%8]+=score[j];}float normScore=0;for(auto lane:lanes){normScore+=lane;}
                 const float inv=1.0F/normScore;for(auto& sv:score){sv*=inv;}
                 for(std::size_t c=0;c<vd;++c){
                     float s=0;for(std::size_t j=0;j<t;++j){s+=score[j]*v[j*vdim+h*vd+c];}

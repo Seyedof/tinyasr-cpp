@@ -2,7 +2,7 @@
 
 This fork deliberately preserves upstream `dkaraush/tinyasr` and Apache-2.0 licensing, pinned for this migration to `82df8aaa266baacd80f54f80459028dd24e55b31` (TinyASR API v10).
 
-**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zapformer encoder and single-language full-context greedy recognizer. It successfully transcribes the Persian fixture natively with exact upstream token IDs/frame positions. It does **not** yet implement the complete file/session behavior, beam search, multilingual model selection, Zipformer2, language ID, end-of-turn head or paragraph formatting. Do not substitute it for the full Rust engine in a production application.
+**Status: working partial native port.** Pure C++ library implements model container, filterbank, ONNX, Silero VAD, scalar linear kernels, Zipformer2 and Zapformer encoders, full-context/raw-streaming greedy recognizer, selected-language output masks, incremental VAD flags, pause compression and Unicode timed word formatting. Persian, Turkish and Azerbaijani model output matches upstream on the fixture. It does **not** yet implement the complete file/session behavior, beam search, language ID, end-of-turn probability head or paragraph formatting. Do not substitute it for the full Rust engine in a production application.
 
 The optional C++ reference adapter and CLI link the Rust upstream library only to make API/lifetime integration and golden-output tests practical. It is NOT the requested pure C++ engine and is OFF by default.
 
@@ -45,7 +45,7 @@ auto probability = vad.Predict(state, next512Samples);
 tinyasr_native_cli fa.tzf sample.f32
 ```
 
-This is an actual C++-only Zapformer (arch=1) raw greedy recognizer, no Rust linkage. It accepts single-language TZF Zapformer models and outputs token IDs, encoder emission frames, log probabilities and raw joined text. Currently no VAD segmentation inside this CLI; feed short clips. Native consumer API: `#include <tinyasr/ZapRecognizer.h>`, `auto recognizer = TinyASR::ZapRecognizer::Load("fa.tzf");`, then `auto tokens = recognizer.Recognize(pcm);` and `recognizer.JoinPieces(tokens)`. The model itself is not downloaded automatically.
+This is an actual C++-only Zipformer2 or Zapformer raw greedy recognizer, no Rust linkage. It supports single-language and multilingual TZF models; choose a language code for a multilingual model (`tinyasr_native_cli tr-az.tzf sample.f32 az`). Append `stream` to test bounded raw-stream token recognition. Outputs include token IDs, encoder emission frames, log probabilities and raw joined text. No high-level VAD segmentation inside this CLI yet; feed short clips. Native consumer API: `#include <tinyasr/ZapRecognizer.h>`, `auto recognizer = TinyASR::Recognizer::Load("fa.tzf");`, then `auto tokens = recognizer.Recognize(pcm);` and `recognizer.JoinPieces(tokens)`. `auto stream = recognizer.StartStream();` accepts audio via `Push`, flushes with `Finish`, and retains shared model lifetime. The model itself is not downloaded automatically.
 
 ## Reproducible parity
 
@@ -77,4 +77,4 @@ Executables are within the CMake build directory (under `Release` for multi-conf
 
 ## Licensing
 
-New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-Ã˜Â³Ã™â€žÃ˜Â§Ã™â€¦.ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.
+New C++ translations and test code use Apache-2.0 (see upstream LICENSE); translations are marked with their upstream source. Upstream model licensing remains as documented in upstream README. Unicode text properties/case mapping generated from Rust Unicode 18 tables are included with `UNICODE_LICENSE.txt`, no runtime dependency. The Persian speech fixture was downloaded solely for local tests, not committed: [Fa-Ã˜Â³Ã™â€žÃ˜Â§Ã™â€¦.ogg](https://commons.wikimedia.org/wiki/File:Fa-%D8%B3%D9%84%D8%A7%D9%85.ogg), Diako1971, CC BY-SA 4.0.

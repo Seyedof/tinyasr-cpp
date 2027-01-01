@@ -16,9 +16,10 @@ pub fn cpp_zap_oracle(model: &[u8], feat: &[f32], chunk: usize, left: usize) -> 
     let enc=zapformer::ZapEncoder::load(&mut w).unwrap();
     enc.encode(feat,feat.len()/80,&lang[..enc.d0],chunk,left)
 }
-pub fn cpp_greedy_oracle(model: &[u8], pcm: &[f32]) -> (Vec<(u32,u32,f32)>,String) {
+pub fn cpp_greedy_oracle(model: &[u8], pcm: &[f32], streaming:bool, language:&str) -> (Vec<(u32,u32,f32)>,String) {
     let m=model::Model::from_bytes(model).unwrap();
-    let tokens=m.full(pcm,0,1,true,None);
+    let codes:Vec<&str>=m.langs.iter().map(|l|l.code.as_str()).collect();let lang=if language.is_empty(){0}else{one_lang(&codes,language).unwrap()};
+    let tokens=if streaming { let mut stream=m.stream(lang); let mut out=Vec::new();for chunk in pcm.chunks(1600) {out.extend(stream.accept(chunk));}out.extend(stream.finish());out } else {m.full(pcm,lang,1,true,None)};
     let result=tokens.iter().map(|t|(t.id,t.frame,t.logp)).collect();
     let mut text=String::new();
     for t in &tokens {
@@ -52,12 +53,12 @@ fn main() {
  let args:Vec<String>=env::args().collect();
  let model=fs::read(&args[1]).unwrap();
  let pcm:Vec<f32>=fs::read(&args[2]).unwrap().chunks_exact(4).map(|f|f32::from_le_bytes(f.try_into().unwrap())).collect();
- let (tokens,text)=tinyasr::cpp_greedy_oracle(&model,&pcm);
+ let (tokens,text)=tinyasr::cpp_greedy_oracle(&model,&pcm,args.iter().skip(3).any(|s|s=="stream"),args.iter().skip(3).find(|s|s.as_str()!="stream").map(String::as_str).unwrap_or(""));
  for (id,frame,lp) in tokens { println!("{} {} {}",id,frame,lp); }
  println!("{}",text);
 }
 ''')
 env=os.environ.copy();env['TINYASR_INT8']='scalar';env['TINYASR_X86']='sse2'
-example='greedy' if len(sys.argv)==4 and sys.argv[1]=='greedy' else 'zap'
+example='greedy' if len(sys.argv)>=4 and sys.argv[1]=='greedy' else 'zap'
 arguments=sys.argv[2:] if example=='greedy' else sys.argv[1:]
 subprocess.run(['cargo','run','--release','--offline','--manifest-path',str(workspace/'Cargo.toml'),'--example',example,'--',*arguments],env=env,check=True)
