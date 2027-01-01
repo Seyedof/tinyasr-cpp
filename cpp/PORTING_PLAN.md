@@ -15,10 +15,10 @@ Goal: no Rust/Python dependency, no external inference runtime; logically identi
 | Context phrase bias | src/context.rs | Native BPE graph and bias/refund implemented, unit tests pass; end-to-end biased speech comparison pending |
 | Unicode word extraction, timed units, text normalization | src/text.rs | Native Unicode 18 C++ tables; timed words, Chinese/Khmer units, capitalization, quotes, spans and text rules; smoke tested, extensive language parity corpus pending |
 | Session streaming, pause, EOU and file transcription | src/session.rs, src/file.rs | Bounded raw streaming tokens for both architectures tested against upstream; native incremental 40ms VAD flags and pause compression implemented. Native high-level file and session orchestration implemented. One live timestamp mismatch observed (80 ms); event-level parity remains open |
-| Paragraph model and punctuation | src/tinypar.rs | Pending |
+| Paragraph model and punctuation | src/tinypar.rs | Native TPAR4 model, features, transformer, full and incremental formatting integrated; English/Persian probabilities and break sequence match reference, long-audio Replace parity pending |
 | Language ID and VAD-based language selection | src/lid | Native TLID v1, fast/exact prediction, VAD ranges, resampling and language restrictions implemented; fast-mode Persian fixture top five matches, maximum probability deviation 0.0032073; further numerical and exact-mode parity pending |
 | Thread scheduling, pools, SIMD optimization | src/par.rs, src/pool.rs, src/kernels.rs | Pending |
-| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, native C ABI symbols exported, serial behavior and LID available; TinyPar and thread callbacks pending; optional reference adapter exists |
+| Native public API / CLI | include/tinyasr.h, include/tinylid.h, src/ffi.rs | C++ Recognizer + CLI for both architectures and selected language, raw stream and full context; native file/live lifecycle implemented, native C ABI symbols exported, serial behavior and LID available; TinyPar now integrated; thread callbacks pending; optional reference adapter exists |
 | Android/iOS/Windows/Linux/macOS cross-target verification, WASM | Upstream web and integration docs | Pending; Windows x64 tested only |
 
 ## Acceptance gates
@@ -51,4 +51,6 @@ The parity fixture audio and large model files are kept outside Git. The native 
 - Native live session comparison on the Persian clip reproduced the commit text but observed an 80ms timestamp mismatch (native 0.68–0.88s, Rust 0.76–0.96s). Full event-level parity is not yet established.
 - C++ context graph unit tests added.
 
-- Native C ABI smoke tests verify null objects, corrupted data, strict language requirements and lifetime. Real Persian model/file output after freeing model handle: same text and 0.68–0.88 seconds. C ABI threading switches remain no-op; TinyPar setters reject unsupported use instead of pretending to work. Native C++ only build 8/8 smoke tests passed.
+- Native C ABI smoke tests verify null objects, corrupted data, strict language requirements and lifetime. Real Persian model/file output after freeing model handle: same text and 0.68–0.88 seconds. C ABI threading switches remain no-op; TinyPar originally rejected unsupported use; now real binding is tested. Native C++ only build 8/8 smoke tests passed.
+
+- Native TinyPar official model (809,036 bytes) compared to upstream: max probability difference 2.9e-8 on English and Persian ten-sentence samples, exact paragraph break sequences 00000200000 / 00000002000. C ABI with actual TPAR4 attached successfully transcribed the short Persian audio. Pure native CTest 9/9 passed.

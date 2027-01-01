@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Native single-language Zapformer greedy recognition from upstream src/model.rs.
 #include "tinyasr/ZapRecognizer.h"
+#include "tinyasr/TinyPar.h"
+#include <deque>
 #include "tinyasr/ZapEncoder.h"
 #include "tinyasr/ZipEncoder.h"
 #include "tinyasr/Fbank.h"
@@ -458,6 +460,7 @@ struct FileTranscription::Impl {
     Floats audio;std::vector<std::uint8_t> flags;
     std::size_t base=0,totalSamples=0,open0=0,ctx=0,eouTriedTo=0,beam=1;
     bool eof=false,ended=true;double lastEnd=0;std::optional<ContextGraph> graph;
+    std::shared_ptr<const TinyPar> para;ParaState paraState;std::deque<std::vector<Text::Word>> paraPending;bool paraEof=false;
     Impl(std::shared_ptr<ZapRecognizer::Impl> m,Vad vad,std::size_t width):model(std::move(m)),timeline(std::move(vad),model->vadOn,model->vadOff),beam(std::max<std::size_t>(1,width)){}
     std::size_t TotalFrames()const noexcept{return base+audio.size()/FR;}
     std::span<const float> Audio(std::size_t a,std::size_t b)const{
@@ -493,7 +496,7 @@ struct FileTranscription::Impl {
         for(std::size_t i=0;i<words.size();++i){out.push_back({Text::ShowQuotes(words[i].text,model->rules),sp[i].first,sp[i].second,words[i].join});}
         return out;
     }
-    std::optional<std::vector<Text::Word>> Next(){
+    std::optional<std::vector<Text::Word>> NextRaw(){
         const auto n=TotalFrames();const bool hasHead=model->head.has_value();
         for(;;){
             auto first=open0;while(first<n&&!Voiced(first)){++first;}
@@ -560,6 +563,15 @@ struct FileTranscription::Impl {
             open0=next;ctx=nextCtx;eouTriedTo=0;Drain();ended=nowEnded;return out;
         }
     }
+    std::optional<std::vector<Text::Word>> Next(){
+        if(!para){return NextRaw();}
+        if(paraPending.empty()&&!paraEof){if(auto words=NextRaw()){paraPending.push_back(std::move(*words));}else if(eof){paraEof=true;}else{return std::nullopt;}}
+        const bool ready=!paraPending.empty()&&!paraState.ReadsLookahead(paraPending.front());
+        while(!ready&&!paraEof&&paraPending.size()<5){if(auto words=NextRaw()){paraPending.push_back(std::move(*words));}else if(eof){paraEof=true;}else{return std::nullopt;}}
+        if(paraPending.empty()){return std::nullopt;}auto cur=std::move(paraPending.front());paraPending.pop_front();
+        std::vector<Text::Word> la;for(auto& words:paraPending){la.insert(la.end(),words.begin(),words.end());}
+        return paraState.FormatPiece(*para,std::move(cur),ParaState::SplitTexts(la),model->language);
+    }
 };
 FileTranscription::FileTranscription(std::unique_ptr<Impl> impl):m_impl(std::move(impl)){}
 FileTranscription::FileTranscription(FileTranscription&&)noexcept=default;
@@ -568,6 +580,7 @@ FileTranscription::~FileTranscription()=default;
 FileTranscription ZapRecognizer::StartFile(std::span<const std::uint8_t> vadModel,std::size_t beam)const{return FileTranscription(std::make_unique<FileTranscription::Impl>(m_impl,Vad::FromOnnx(vadModel),beam));}
 void FileTranscription::Push(std::span<const float> pcm){m_impl->Push(pcm);}
 void FileTranscription::Finish(){m_impl->Finish();}
+void FileTranscription::SetParagraph(std::shared_ptr<const TinyPar> para){m_impl->para=std::move(para);}
 void FileTranscription::SetContext(std::span<const ContextSource> sources,float score){m_impl->graph=ContextGraph::FromSources(m_impl->model->pieces,m_impl->model->ids,sources,score);}
 void FileTranscription::SetContextPhrases(std::span<const std::string> phrases,float score){m_impl->graph=ContextGraph::FromPhrases(m_impl->model->pieces,m_impl->model->ids,phrases,score);}
 std::optional<std::vector<Text::Word>> FileTranscription::Next(){return m_impl->Next();}
@@ -591,6 +604,7 @@ struct LiveSession::Impl{
     std::vector<SessionEvent> events;
     std::vector<std::pair<double,std::string>> openEnds,prevEnds,lastFrozen;
     std::optional<ContextGraph> graph;
+    std::shared_ptr<const TinyPar> para;std::vector<std::vector<Text::Word>> committed;
     Impl(std::shared_ptr<ZapRecognizer::Impl> m,Vad vad,const SessionOptions& opt)
         :model(std::move(m)),options(opt),stream(ZapRecognizer(model).StartStream()),timeline(std::move(vad),model->vadOn,model->vadOff){}
     double Now()const{if(options.clock){return options.clock();}return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();}
@@ -656,6 +670,7 @@ struct LiveSession::Impl{
     void Freeze(std::size_t n,std::int64_t cut,std::int64_t context){
         if(!n){return;}std::vector<Text::TimedPiece> ws(open.begin(),open.begin()+n);if(ended){ws.front().text=Text::Cap(ws.front().text);}
         ws=Text::BalanceQuotes(std::move(ws));auto words=Out(std::move(ws),lastEnd);if(!words.empty()){lastEnd=words.back().end;}
+        if(para){committed.push_back(words);}
         SessionEvent event{SessionEventType::Commit};event.words=std::move(words);events.push_back(std::move(event));
         ended=Text::IsEnd(open[n-1].text,model->rules);lastFrozen.clear();
         for(std::size_t j=n>3?n-3:0;j<n;++j){lastFrozen.emplace_back(open[j].end,Text::Norm(open[j].text));}
@@ -749,7 +764,9 @@ struct LiveSession::Impl{
     }
     std::vector<SessionEvent> Finish(){
         if(finished){return{};}if(!pending.empty()){Frame(pending);pending.clear();}finished=true;
-        if(!skipStream){stream.Finish();}Redecode(true);CloseLast();Commit(true);stoks.clear();Display();return std::exchange(events,{});
+        if(!skipStream){stream.Finish();}Redecode(true);CloseLast();Commit(true);stoks.clear();Display();
+        if(para){std::size_t total=0;for(auto& p:committed){for(auto& t:ParaState::SplitTexts(p)){total+=Text::Codepoints(t).size();}}if(committed.size()>=2&&total>=300){SessionEvent ev{SessionEventType::Replace};ev.words=para->FormatAll(std::move(committed),model->language);events.push_back(std::move(ev));}}
+        return std::exchange(events,{});
     }
 };
 LiveSession::LiveSession(std::unique_ptr<Impl> impl):m_impl(std::move(impl)){}
@@ -759,6 +776,7 @@ LiveSession::~LiveSession()=default;
 LiveSession ZapRecognizer::StartSession(std::span<const std::uint8_t> vadModel,const SessionOptions& options)const{return LiveSession(std::make_unique<LiveSession::Impl>(m_impl,Vad::FromOnnx(vadModel),options));}
 std::vector<SessionEvent> LiveSession::Push(std::span<const float> pcm){return m_impl->Push(pcm);}
 std::vector<SessionEvent> LiveSession::Finish(){return m_impl->Finish();}
+void LiveSession::SetParagraph(std::shared_ptr<const TinyPar> para){m_impl->para=std::move(para);}
 void LiveSession::SetContext(std::span<const ContextSource> sources,float score){m_impl->graph=ContextGraph::FromSources(m_impl->model->pieces,m_impl->model->ids,sources,score);}
 void LiveSession::SetContextPhrases(std::span<const std::string> phrases,float score){m_impl->graph=ContextGraph::FromPhrases(m_impl->model->pieces,m_impl->model->ids,phrases,score);}
 std::size_t LiveSession::BufferedSamples()const noexcept{return m_impl->aud.size()+m_impl->pending.size();}

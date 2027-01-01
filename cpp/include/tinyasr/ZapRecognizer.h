@@ -14,6 +14,7 @@
 #include <vector>
 namespace TinyASR {
 class Tzf;
+class TinyPar;
 class ZapStream;
 class FileTranscription;
 class LiveSession;
@@ -70,6 +71,7 @@ public:
     ~FileTranscription();
     void Push(std::span<const float> pcm);
     void Finish();
+    void SetParagraph(std::shared_ptr<const TinyPar> para);
     void SetContext(std::span<const ContextSource> sources,float score=0);
     void SetContextPhrases(std::span<const std::string> phrases,float score=0);
     std::optional<std::vector<Text::Word>> Next();
@@ -102,6 +104,7 @@ public:
     ~LiveSession();
     std::vector<SessionEvent> Push(std::span<const float> pcm);
     std::vector<SessionEvent> Finish();
+    void SetParagraph(std::shared_ptr<const TinyPar> para);
     void SetContext(std::span<const ContextSource> sources,float score=0);
     void SetContextPhrases(std::span<const std::string> phrases,float score=0);
     std::size_t BufferedSamples() const noexcept;

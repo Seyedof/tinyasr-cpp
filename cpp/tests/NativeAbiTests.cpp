@@ -12,10 +12,11 @@ int main(int argc,char** argv){
  if(tinyasr_version()!=10||tinyasr_lang_count(nullptr)||tinyasr_chunk_ms(nullptr)||tinyasr_file_progress(nullptr)!=-1||tinylid_num_languages(nullptr)){return 1;}
  std::array<char,512> err{};std::array<uint8_t,4> bad{};
  if(tinyasr_load(bad.data(),bad.size(),bad.data(),bad.size(),err.data(),err.size())||!err[0]||tinylid_load(bad.data(),bad.size())){return 2;}
- if(argc==1){return 0;}if(argc!=5){return 3;}
+ if(argc==1){return 0;}if(argc!=5&&argc!=6){return 3;}
  auto model=std::unique_ptr<tinyasr_models,decltype(&tinyasr_free)>(tinyasr_load_file(argv[1],argv[2],err.data(),err.size()),tinyasr_free);
  if(!model){std::cerr<<err.data();return 4;}
  if(!tinyasr_lang_count(model.get())||!tinyasr_chunk_ms(model.get())||tinyasr_session_new(model.get(),nullptr,nullptr,0,0,err.data(),err.size())||tinyasr_file_new(model.get(),"x,y",4,err.data(),err.size())){return 5;}
+ if(argc==6&&!tinyasr_set_para_file(model.get(),argv[5],err.data(),err.size())){std::cerr<<err.data();return 9;}
  auto f=std::unique_ptr<tinyasr_file,decltype(&tinyasr_file_free)>(tinyasr_file_new(model.get(),argv[3],4,err.data(),err.size()),tinyasr_file_free);
  if(!f){std::cerr<<err.data();return 6;}
  if(std::string(tinyasr_file_lang(f.get()))!=argv[3]){return 7;}

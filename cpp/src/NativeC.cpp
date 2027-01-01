@@ -4,6 +4,7 @@
 #include "tinylid.h"
 #include "tinyasr/ZapRecognizer.h"
 #include "tinyasr/TinyLid.h"
+#include "tinyasr/TinyPar.h"
 #include "tinyasr/Tzf.h"
 #include "tinyasr/Vad.h"
 #include <algorithm>
@@ -40,7 +41,7 @@ template<class S>void Context(S& s,const char* t,const char* d,const char* c,flo
 }
 using namespace TinyASR;
 struct tinyasr_models{
- Src source;Bytes vad;std::vector<std::string> langs;uint32_t chunk=0;mutable std::mutex mutex;mutable std::map<std::string,std::shared_ptr<Recognizer>> cache;
+ Src source;Bytes vad;std::shared_ptr<const TinyPar> para;std::vector<std::string> langs;uint32_t chunk=0;mutable std::mutex mutex;mutable std::map<std::string,std::shared_ptr<Recognizer>> cache;
  tinyasr_models(Src s,Bytes v):source(std::move(s)),vad(std::move(v)){
   Vad::FromOnnx(vad);
   auto tzf=std::visit([](const auto& x){if constexpr(std::is_same_v<std::decay_t<decltype(x)>,Bytes>){return Tzf::Parse(x);}else{return Tzf::ParseFile(x);}},source);
@@ -62,8 +63,8 @@ tinyasr_models* tinyasr_load(const uint8_t* a,size_t an,const uint8_t* v,size_t 
  try{Err(err,en,"");if(!a||!v){throw std::runtime_error("Null model");}return new tinyasr_models(Bytes(a,a+an),Bytes(v,v+vn));}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"Model load error");return nullptr;}}
 tinyasr_models* tinyasr_load_file(const char* a,const char* v,char* err,size_t en){
  try{Err(err,en,"");if(!a||!v){throw std::runtime_error("Null path");}return new tinyasr_models(std::filesystem::u8path(a),Read(v));}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"Model load error");return nullptr;}}
-int tinyasr_set_para(tinyasr_models* m,const uint8_t* p,size_t,char* err,size_t en){if(!m){return 0;}if(!p){Err(err,en,"");return 1;}Err(err,en,"Native TinyPar is not implemented yet");return 0;}
-int tinyasr_set_para_file(tinyasr_models* m,const char* p,char* err,size_t en){if(!m){return 0;}if(!p){Err(err,en,"");return 1;}Err(err,en,"Native TinyPar is not implemented yet");return 0;}
+int tinyasr_set_para(tinyasr_models* m,const uint8_t* p,size_t n,char* err,size_t en){if(!m){return 0;}try{Err(err,en,"");if(!p){m->para.reset();}else{m->para=std::make_shared<TinyPar>(TinyPar::Parse({p,n}));}return 1;}catch(const std::exception& e){Err(err,en,e.what());return 0;}catch(...){Err(err,en,"Invalid TPAR4");return 0;}}
+int tinyasr_set_para_file(tinyasr_models* m,const char* p,char* err,size_t en){if(!m){return 0;}try{Err(err,en,"");if(!p){m->para.reset();}else{m->para=std::make_shared<TinyPar>(TinyPar::Load(std::filesystem::u8path(p)));}return 1;}catch(const std::exception& e){Err(err,en,e.what());return 0;}catch(...){Err(err,en,"Invalid TPAR4");return 0;}}
 void tinyasr_free(tinyasr_models* m){delete m;}
 uint32_t tinyasr_chunk_ms(const tinyasr_models* m){return m?m->chunk:0;}
 uint32_t tinyasr_lang_count(const tinyasr_models* m){return m?static_cast<uint32_t>(m->langs.size()):0;}
@@ -72,13 +73,13 @@ const char* tinyasr_lang(const tinyasr_models* m,uint32_t i){return m&&i<m->lang
 void tinyasr_set_threads(tinyasr_models*,uint32_t){}
 void tinyasr_set_parallel_for(tinyasr_models*,tinyasr_parallel_for,void*,uint32_t){}
 tinyasr_session* tinyasr_session_new(const tinyasr_models* m,const char* lang,double (*clock)(),uint32_t beam,int low,char* err,size_t en){
- if(!m){return nullptr;}try{Err(err,en,"");auto model=m->Model(lang);SessionOptions o;o.beam=beam?beam:4;o.lowCpu=low!=0;if(clock){o.clock=clock;}return new tinyasr_session{model->Language(),{},model->StartSession(m->vad,o)};}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"Session error");return nullptr;}}
+ if(!m){return nullptr;}try{Err(err,en,"");auto model=m->Model(lang);SessionOptions o;o.beam=beam?beam:4;o.lowCpu=low!=0;if(clock){o.clock=clock;}auto session=model->StartSession(m->vad,o);session.SetParagraph(m->para);return new tinyasr_session{model->Language(),{},std::move(session)};}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"Session error");return nullptr;}}
 const char* tinyasr_session_push(tinyasr_session* s,const float* p,size_t n){if(!s){return nullptr;}try{s->out=Events(s->value.Push(Audio(p,n)));return s->out.c_str();}catch(...){return nullptr;}}
 const char* tinyasr_session_finish(tinyasr_session* s){if(!s){return nullptr;}try{s->out=Events(s->value.Finish());return s->out.c_str();}catch(...){return nullptr;}}
 const char* tinyasr_session_lang(const tinyasr_session* s){return s?s->lang.c_str():nullptr;}
 void tinyasr_session_set_context(tinyasr_session* s,const char* t,const char* d,const char* c,float score){if(s){try{Context(s->value,t,d,c,score);}catch(...){}}}
 void tinyasr_session_free(tinyasr_session* s){delete s;}
-tinyasr_file* tinyasr_file_new(const tinyasr_models* m,const char* lang,uint32_t beam,char* err,size_t en){if(!m){return nullptr;}try{Err(err,en,"");auto model=m->Model(lang);return new tinyasr_file{model->Language(),{},model->StartFile(m->vad,beam?beam:4)};}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"File error");return nullptr;}}
+tinyasr_file* tinyasr_file_new(const tinyasr_models* m,const char* lang,uint32_t beam,char* err,size_t en){if(!m){return nullptr;}try{Err(err,en,"");auto model=m->Model(lang);auto file=model->StartFile(m->vad,beam?beam:4);file.SetParagraph(m->para);return new tinyasr_file{model->Language(),{},std::move(file)};}catch(const std::exception& e){Err(err,en,e.what());return nullptr;}catch(...){Err(err,en,"File error");return nullptr;}}
 void tinyasr_file_set_context(tinyasr_file* f,const char* t,const char* d,const char* c,float score){if(f){try{Context(f->value,t,d,c,score);}catch(...){}}}
 void tinyasr_file_push(tinyasr_file* f,const float* p,size_t n){if(f){try{f->value.Push(Audio(p,n));}catch(...){}}}
 void tinyasr_file_finish(tinyasr_file* f){if(f){try{f->value.Finish();}catch(...){}}}
